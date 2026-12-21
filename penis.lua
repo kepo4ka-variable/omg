@@ -1,8 +1,5 @@
--- gid.lua v4.7 | instant 1-press inverter cycle (90 -> 0 -> -90 -> 0) + AA state diagnostics
-
-local VERSION = "4.7"
+local VERSION = "4.10"
 local ICON = "rbxassetid://10734975692"
--- God in Deads pig-monk avatar image asset.
 local SPLASH_AVATAR = "rbxassetid://78631036205622"
 local SPLASH_AVATAR_THUMB = "rbxthumb://type=Asset&id=78631036205622&w=420&h=420"
 local splashAvatarPreloaded = false
@@ -14,9 +11,6 @@ local function preloadSplashAvatar()
     end)
 end
 
----------------------------------------------------------------------------
--- utils
----------------------------------------------------------------------------
 local faults = {}
 local function fault(tag, err)
     faults[tag] = (faults[tag] or 0) + 1
@@ -63,9 +57,6 @@ end
 local Players = game:GetService("Players")
 local VIM = game:GetService("VirtualInputManager")
 
----------------------------------------------------------------------------
--- welcome splash
----------------------------------------------------------------------------
 local function showWelcomeSplash()
     local ok, err = pcall(function()
         preloadSplashAvatar()
@@ -124,7 +115,7 @@ local function showWelcomeSplash()
             end
         end)
 
-        local avatarCorner = Instance.new("UICner")
+        local avatarCorner = Instance.new("UICorner")
         avatarCorner.CornerRadius = UDim.new(0, 8)
         avatarCorner.Parent = avatar
 
@@ -249,9 +240,6 @@ local function getPingMs()
     return 75
 end
 
----------------------------------------------------------------------------
--- recoded bind subsystem (AntiAim-safe, edge-aware, fallback-aware)
----------------------------------------------------------------------------
 local U, KB, KBMETA, cfg, C = {}, {}, {}, {}, {}
 local bindRuntime = {}
 local B = {}
@@ -468,9 +456,6 @@ local function pollCfg()
     end
 end
 
----------------------------------------------------------------------------
--- menu
----------------------------------------------------------------------------
 local tRage = menu.new_tab("gid | Rage", ICON)
 local sRage = tRage:new_section("Ragebot", "Left")
 local sWeap = tRage:new_section("Weapon configs", "Right")
@@ -504,7 +489,6 @@ add("prio_lethal", sRage:new_toggle("Prioritize lethal / low-HP targets", true))
 
 add("spread_circle", sSpread:new_toggle("Show spread circle", true))
 add("spread_fill", sSpread:new_toggle("Fill circle", true))
-add("spread_ring", sSpread:new_toggle("Show outer pulse ring", true))
 add("spread_anim", sSpread:new_toggle("Animate circle (smooth + pulse)", true))
 add("spread_anim_spd", sSpread:new_slider("Animation speed", 1, 20, 7, 0, ""))
 add("spread_color", sSpread:new_combobox("Circle theme", { "Cyan", "Neon Pink", "Emerald", "Amber", "Crimson", "Dynamic" }, "Cyan"))
@@ -543,7 +527,6 @@ add("dt_assist", sExp:new_toggle("Manual DT second shot (only when menu DT is of
 add("dt_hc", sExp:new_slider("DT min hitchance", 1, 100, 60, 0, "%"))
 add("dt_speed", sExp:new_slider("DT max speed", 0, 40, 6, 0, ""))
 
--- ===== ANTI-AIM =====
 local tAA = menu.new_tab("gid | AntiAim", ICON)
 local sAA = tAA:new_section("Angles", "Left")
 local sDS = tAA:new_section("Desync engine", "Right")
@@ -595,7 +578,6 @@ add("ext_pct", sDef:new_slider("Extended amount", -100, 100, 40, 0, "%"))
 addKb("k_invert", sMan:new_keybind("Invert cycle (90/0/-90/0)", "Toggle", "F"), "Toggle", "F")
 addKb("k_tp", sMan:new_keybind("Flush / teleport", "Hold", "G"), "Hold", "G")
 
--- ===== RESOLVER =====
 local tRes = menu.new_tab("gid | Resolver", ICON)
 local sRes = tRes:new_section("Resolver", "Left")
 local sResExp = tRes:new_section("Resolver Exploit", "Right")
@@ -622,16 +604,6 @@ add("re_desync_poke", sResExp:new_toggle("Desync-window side inversion", true))
 add("re_lby_snap", sResExp:new_toggle("LBY/desync delta snap", true))
 add("re_lc_rewind", sResExp:new_toggle("Lagcomp backtrack exploit", true))
 
--- ===== MOVEMENT =====
-local tMove = menu.new_tab("gid | Movement", ICON)
-local sMove = tMove:new_section("Movement helpers", "Left")
-local sMoveExtra = tMove:new_section("Advanced movement", "Right")
-add("mv_bhop", sMove:new_toggle("Bunny hop (hold Space)", false))
-add("mv_strafe", sMove:new_toggle("Auto strafe (airborne)", false))
-add("mv_faststop", sMove:new_toggle("Fast stop (release movement keys)", false))
-addKb("k_circle", sMoveExtra:new_keybind("Circle strafe (hold)", "Hold", "H"), "Hold", "H")
-
--- ===== MISC =====
 local tMisc = menu.new_tab("gid | Misc", ICON)
 local sTag = tMisc:new_section("Clantag / Chat", "Left")
 local sSnd = tMisc:new_section("Sounds", "Right")
@@ -656,9 +628,6 @@ add("kl_name", sSnd:new_combobox("Killsound", sndList, "neverlose"))
 pollCfg()
 pollBinds()
 
----------------------------------------------------------------------------
--- state & telemetry
----------------------------------------------------------------------------
 local stats = { hits = 0, misses = 0, spreadPen = 0, spreadMpPen = 0, lcBiasTicks = 0 }
 local AIM_DIAG = { shots = 0, hits = 0, misses = 0, last = "none", reasons = {} }
 local RES_DIAG = { misses = 0, reasons = {}, lastReason = "none", lastTarget = "none" }
@@ -677,7 +646,7 @@ local SHOTS, LASTSHOT = {}, {}
 local HCB = { bump = 0, rate = 0, group = nil }
 local server = { nospread = false }
 local prevBind = {}
-local INV_CYCLE = { 90, 0, -90, 0 }
+local INV_CYCLE = { 90, 180, -90, 180 }
 local S = {
     tc = 0, poll = -99, enemN = 0, group = nil, customRes = false,
     rageSig = nil, rageState = nil, resSig = nil, lastBoost = false,
@@ -748,9 +717,6 @@ local function purgeShots()
     for slot, sh in pairs(LASTSHOT) do if sh.t < cut then LASTSHOT[slot] = nil end end
 end
 
----------------------------------------------------------------------------
--- enemies / weapon / ragebot / resolver / anti-aim
----------------------------------------------------------------------------
 local function refreshEnemies()
     local n = 0
     local ok, list = pcall(entity.get_enemies)
@@ -1357,9 +1323,6 @@ local function trackBind(key, state, label)
     if prev ~= nil and prev ~= state then toast("gid.lua", label .. ": " .. (state and "ON" or "OFF"), 1.0) end
 end
 
----------------------------------------------------------------------------
--- main tick
----------------------------------------------------------------------------
 local function onTick()
     local tickN = S.tc + 1; S.tc = tickN; local now = os.clock()
     if tickN - S.poll >= 4 then S.poll = tickN; pollCfg() end
@@ -1415,9 +1378,6 @@ end
 
 events.on_tick(function() local ok, err = pcall(onTick); if not ok then fault("tick", err) end end)
 
----------------------------------------------------------------------------
--- animated spread monitor (color, fill, alpha, pulse ring, smooth radius)
----------------------------------------------------------------------------
 local spreadView = {
     spread = 0, inacc = 0, valid = false, weapon = "unknown",
     warned = false, lastWarn = 0, lastRead = 0,
@@ -1516,7 +1476,7 @@ client.set_event_callback("paint", function()
     if total >= limit then r, g, b = 255, 85, 85 end
 
     local fillOn = (C.spread_fill == true) and spreadFillObj ~= nil
-    local ringOn = (C.spread_ring == true) and spreadRingObj ~= nil
+    local ringOn = false
     local fillAlpha = clamp((tonumber(C.spread_fill_alpha) or 22) / 100, 0, 0.9)
 
     pcall(function()
@@ -1550,9 +1510,6 @@ local function cleanupSpreadDrawings()
     spreadCircleObj, spreadFillObj, spreadRingObj, spreadTextObj = nil, nil, nil, nil
 end
 
----------------------------------------------------------------------------
--- events / config / diagnostics / shutdown
----------------------------------------------------------------------------
 local function targetSlot(e)
     local target = e.target or e.player or e.slot
     if type(target) == "number" or type(target) == "string" then return target end
@@ -1764,6 +1721,7 @@ client.set_event_callback("shutdown", function()
 end)
 
 loadCfg(true)
+
 toast("gid.lua v" .. VERSION, "loaded", 2)
 client.log("[gid] v" .. VERSION .. " loaded")
 
