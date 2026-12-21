@@ -1,4 +1,4 @@
-local VERSION = "4.10"
+local VERSION = "4.12"
 local ICON = "rbxassetid://10734975692"
 local SPLASH_AVATAR = "rbxassetid://78631036205622"
 local SPLASH_AVATAR_THUMB = "rbxthumb://type=Asset&id=78631036205622&w=420&h=420"
@@ -50,8 +50,114 @@ local function irand(a, b)
     if b < a then b = a end
     return math.random(a, b)
 end
-local function toast(title, text, dur)
-    pcall(notify, title, text, dur or 1.2, false)
+local gidNotifyGui, gidNotifyStack, gidNotifyOrder
+gidNotifyOrder = 0
+
+local function toast(title, message, dur)
+    local ok, err = pcall(function()
+        local TweenService = game:GetService("TweenService")
+        local core = game:GetService("CoreGui")
+
+        if not gidNotifyGui or not gidNotifyGui.Parent then
+            gidNotifyGui = Instance.new("ScreenGui")
+            gidNotifyGui.Name = "GIDNotifications"
+            gidNotifyGui.IgnoreGuiInset = true
+            gidNotifyGui.ResetOnSpawn = false
+            gidNotifyGui.DisplayOrder = 999998
+            gidNotifyGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+            gidNotifyGui.Parent = core
+
+            gidNotifyStack = Instance.new("Frame")
+            gidNotifyStack.Name = "Stack"
+            gidNotifyStack.AnchorPoint = Vector2.new(0.5, 0)
+            gidNotifyStack.Position = UDim2.new(0.5, 0, 0.5, 26)
+            gidNotifyStack.Size = UDim2.fromOffset(330, 0)
+            gidNotifyStack.AutomaticSize = Enum.AutomaticSize.Y
+            gidNotifyStack.BackgroundTransparency = 1
+            gidNotifyStack.Parent = gidNotifyGui
+
+            local layout = Instance.new("UIListLayout")
+            layout.SortOrder = Enum.SortOrder.LayoutOrder
+            layout.Padding = UDim.new(0, 5)
+            layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+            layout.Parent = gidNotifyStack
+        end
+
+        gidNotifyOrder = gidNotifyOrder + 1
+        local row = Instance.new("Frame")
+        row.Name = "Notice"
+        row.LayoutOrder = gidNotifyOrder
+        row.Size = UDim2.fromOffset(310, 42)
+        row.BackgroundColor3 = Color3.fromRGB(20, 21, 25)
+        row.BackgroundTransparency = 1
+        row.BorderSizePixel = 0
+        row.Parent = gidNotifyStack
+
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 4)
+        corner.Parent = row
+
+        local edge = Instance.new("Frame")
+        edge.Size = UDim2.new(0, 2, 1, -12)
+        edge.Position = UDim2.fromOffset(0, 6)
+        edge.BackgroundColor3 = Color3.fromRGB(105, 190, 220)
+        edge.BackgroundTransparency = 1
+        edge.BorderSizePixel = 0
+        edge.Parent = row
+
+        local heading = Instance.new("TextLabel")
+        heading.BackgroundTransparency = 1
+        heading.Position = UDim2.fromOffset(12, 4)
+        heading.Size = UDim2.new(1, -24, 0, 15)
+        heading.Font = Enum.Font.GothamMedium
+        heading.TextSize = 11
+        heading.TextXAlignment = Enum.TextXAlignment.Left
+        heading.TextColor3 = Color3.fromRGB(225, 228, 232)
+        heading.TextTransparency = 1
+        heading.Text = tostring(title or "gid.lua")
+        heading.Parent = row
+
+        local body = Instance.new("TextLabel")
+        body.BackgroundTransparency = 1
+        body.Position = UDim2.fromOffset(12, 19)
+        body.Size = UDim2.new(1, -24, 0, 17)
+        body.Font = Enum.Font.Gotham
+        body.TextSize = 11
+        body.TextXAlignment = Enum.TextXAlignment.Left
+        body.TextColor3 = Color3.fromRGB(155, 162, 172)
+        body.TextTransparency = 1
+        body.TextTruncate = Enum.TextTruncate.AtEnd
+        body.Text = tostring(message or "")
+        body.Parent = row
+
+        local enterInfo = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        TweenService:Create(row, enterInfo, { BackgroundTransparency = 0.12 }):Play()
+        TweenService:Create(edge, enterInfo, { BackgroundTransparency = 0 }):Play()
+        TweenService:Create(heading, enterInfo, { TextTransparency = 0 }):Play()
+        TweenService:Create(body, enterInfo, { TextTransparency = 0 }):Play()
+
+        task.delay(math.max(0.6, tonumber(dur) or 1.2), function()
+            if not row or not row.Parent then return end
+            local fade = TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+            local tweens = {
+                TweenService:Create(row, fade, { BackgroundTransparency = 1 }),
+                TweenService:Create(edge, fade, { BackgroundTransparency = 1 }),
+                TweenService:Create(heading, fade, { TextTransparency = 1 }),
+                TweenService:Create(body, fade, { TextTransparency = 1 }),
+            }
+            for _, tween in ipairs(tweens) do tween:Play() end
+            tweens[1].Completed:Wait()
+            if row then row:Destroy() end
+            if gidNotifyStack and gidNotifyStack.Parent and #gidNotifyStack:GetChildren() <= 1 then
+                gidNotifyGui:Destroy()
+                gidNotifyGui, gidNotifyStack = nil, nil
+            end
+        end)
+    end)
+    if not ok then
+        pcall(notify, title, message, dur or 1.2, false)
+        fault("notify", err)
+    end
 end
 
 local Players = game:GetService("Players")
@@ -461,7 +567,6 @@ local sRage = tRage:new_section("Ragebot", "Left")
 local sWeap = tRage:new_section("Weapon configs", "Right")
 local sOv = tRage:new_section("Overrides", "Left")
 local sBoost = tRage:new_section("Boost / Auto stop", "Right")
-local sSpread = tRage:new_section("Spread monitor", "Right")
 local sExp = tRage:new_section("Exploits", "Left")
 
 add("rage_on", sRage:new_toggle("Enable ragebot", true))
@@ -481,21 +586,11 @@ add("baim_air", sRage:new_toggle("Baim airborne enemies", true))
 add("wb_on", sRage:new_toggle("Raise min dmg on wallbangs", true))
 add("wb_dmg", sRage:new_slider("Wallbang min damage", 1, 100, 30, 0, " HP"))
 add("nospread", sRage:new_toggle("NoSpread server: hitchance 1% (seeded)", true))
-add("spread_adapt", sRage:new_toggle("Raise hitchance after spread misses (legacy / inactive)", false))
 add("hc_auto", sRage:new_toggle("Auto-tune hitchance (learns from spread misses)", true))
 add("hc_max_bump", sRage:new_slider("Auto-tune max bonus", 0, 30, 14, 0, "%"))
 add("smart_hb", sRage:new_toggle("Adaptive hitboxes per target (state / confidence)", true))
 add("prio_lethal", sRage:new_toggle("Prioritize lethal / low-HP targets", true))
 
-add("spread_circle", sSpread:new_toggle("Show spread circle", true))
-add("spread_fill", sSpread:new_toggle("Fill circle", true))
-add("spread_anim", sSpread:new_toggle("Animate circle (smooth + pulse)", true))
-add("spread_anim_spd", sSpread:new_slider("Animation speed", 1, 20, 7, 0, ""))
-add("spread_color", sSpread:new_combobox("Circle theme", { "Cyan", "Neon Pink", "Emerald", "Amber", "Crimson", "Dynamic" }, "Cyan"))
-add("spread_fill_alpha", sSpread:new_slider("Fill opacity", 0, 100, 22, 0, "%"))
-add("spread_warn", sSpread:new_toggle("Warn on high spread", true))
-add("spread_limit", sSpread:new_slider("High spread threshold", 1, 100, 8, 0, "%"))
-add("spread_scale", sSpread:new_slider("Circle visual scale", 10, 500, 420, 0, " px"))
 
 local GROUPS = { "Sniper", "Pistol", "Other" }
 local GDEF = { Sniper = { 100, 45 }, Pistol = { 70, 40 }, Other = { 70, 40 } }
@@ -575,7 +670,7 @@ add("ext_on", sDef:new_toggle("Extended angles", false))
 add("ext_mode", sDef:new_combobox("Extended mode", { "Static", "Flip with side", "Random" }, "Flip with side"))
 add("ext_pct", sDef:new_slider("Extended amount", -100, 100, 40, 0, "%"))
 
-addKb("k_invert", sMan:new_keybind("Invert cycle (90/0/-90/0)", "Toggle", "F"), "Toggle", "F")
+addKb("k_invert", sMan:new_keybind("Invert cycle (90/180/-90/180)", "Toggle", "F"), "Toggle", "F")
 addKb("k_tp", sMan:new_keybind("Flush / teleport", "Hold", "G"), "Hold", "G")
 
 local tRes = menu.new_tab("gid | Resolver", ICON)
@@ -1378,167 +1473,20 @@ end
 
 events.on_tick(function() local ok, err = pcall(onTick); if not ok then fault("tick", err) end end)
 
-local spreadView = {
-    spread = 0, inacc = 0, valid = false, weapon = "unknown",
-    warned = false, lastWarn = 0, lastRead = 0,
-    smoothRadius = 0, lastLabel = "", drawVisible = false,
-}
-
-local spreadCircleObj, spreadFillObj, spreadRingObj, spreadTextObj
-pcall(function()
-    spreadFillObj = Drawing.new("Circle")
-    spreadFillObj.Visible = false; spreadFillObj.Filled = true; spreadFillObj.Thickness = 1; spreadFillObj.ZIndex = 88
-end)
-pcall(function()
-    spreadCircleObj = Drawing.new("Circle")
-    spreadCircleObj.Visible = false; spreadCircleObj.Filled = false; spreadCircleObj.Thickness = 2.0; spreadCircleObj.ZIndex = 90
-end)
-pcall(function()
-    spreadRingObj = Drawing.new("Circle")
-    spreadRingObj.Visible = false; spreadRingObj.Filled = false; spreadRingObj.Thickness = 1.2; spreadRingObj.ZIndex = 89
-end)
-pcall(function()
-    spreadTextObj = Drawing.new("Text")
-    spreadTextObj.Visible = false; spreadTextObj.Text = ""; spreadTextObj.Size = 13; spreadTextObj.Outline = true; spreadTextObj.ZIndex = 91
-end)
-
-local function spreadPalette(theme, t)
-    if theme == "Neon Pink" then return 255, 75, 195
-    elseif theme == "Emerald" then return 60, 235, 155
-    elseif theme == "Amber" then return 255, 190, 55
-    elseif theme == "Crimson" then return 255, 65, 85
-    elseif theme == "Dynamic" then
-        local r = round(127 + 127 * math.sin(t * 1.7))
-        local g = round(127 + 127 * math.sin(t * 1.7 + 2.09))
-        local b = round(127 + 127 * math.sin(t * 1.7 + 4.18))
-        return r, g, b
-    end
-    return 90, 195, 255
-end
-
-local function setSpreadDrawingsVisible(on, fillOn, ringOn)
-    spreadView.drawVisible = on
-    if spreadCircleObj then pcall(function() spreadCircleObj.Visible = on end) end
-    if spreadTextObj then pcall(function() spreadTextObj.Visible = on end) end
-    if spreadFillObj then pcall(function() spreadFillObj.Visible = on and fillOn end) end
-    if spreadRingObj then pcall(function() spreadRingObj.Visible = on and ringOn end) end
-end
-
-local function hideSpreadDrawings() setSpreadDrawingsVisible(false, false, false) end
-
-local function readSpread()
-    local okS, sp = pcall(weapon.get_spread); local okI, ia = pcall(weapon.get_inaccuracy); local okW, w = pcall(weapon.get_active)
-    if okS and okI and type(sp) == "number" and type(ia) == "number" and sp == sp and ia == ia and sp >= 0 and ia >= 0 and sp < math.huge and ia < math.huge then
-        spreadView.spread, spreadView.inacc, spreadView.valid = sp, ia, true
-        if okW and type(w) == "table" then spreadView.weapon = tostring(w.name or w.id or "unknown") end
-    else spreadView.valid = false end
-end
-
-client.set_event_callback("paint", function()
-    local showCircle = C.spread_circle == true or C.spread_circle == 1
-    local showWarn = C.spread_warn == true or C.spread_warn == 1
-    if not showCircle and not showWarn then hideSpreadDrawings(); spreadView.warned = false; return end
-
-    local now = os.clock()
-    if now - spreadView.lastRead >= 0.12 then spreadView.lastRead = now; readSpread() end
-    if not spreadView.valid then hideSpreadDrawings(); return end
-
-    local total = spreadView.spread + spreadView.inacc
-    local limit = (tonumber(C.spread_limit) or 8) / 100
-    if showWarn and total >= limit then
-        if not spreadView.warned or now - spreadView.lastWarn > 3 then
-            spreadView.warned, spreadView.lastWarn = true, now
-            toast("High weapon spread", string.format("%s | spread %.3f + inaccuracy %.3f", spreadView.weapon, spreadView.spread, spreadView.inacc), 2)
-        end
-    else spreadView.warned = false end
-
-    if not showCircle or not spreadCircleObj or not spreadTextObj then hideSpreadDrawings(); return end
-    local okSize, w, h = pcall(render.screen_size)
-    if not okSize or type(w) ~= "number" or type(h) ~= "number" then hideSpreadDrawings(); return end
-
-    local cx, cy = w * 0.5, h * 0.5
-    local scale = tonumber(C.spread_scale) or 420
-    local targetRadius = clamp(total * scale, 4, math.min(w, h) * 0.45)
-
-    local animOn = C.spread_anim == true
-    local spd = clamp(tonumber(C.spread_anim_spd) or 7, 1, 20)
-    if animOn then
-        spreadView.smoothRadius = lerp(spreadView.smoothRadius > 0 and spreadView.smoothRadius or targetRadius, targetRadius, clamp(spd * 0.04, 0.08, 0.85))
-    else
-        spreadView.smoothRadius = targetRadius
-    end
-
-    local pulse = animOn and (0.5 + 0.5 * math.sin(now * (spd * 0.75))) or 0
-    local radius = spreadView.smoothRadius + (animOn and (pulse * 2.5) or 0)
-    local ringRadius = radius + 4 + pulse * 7
-
-    local r, g, b = spreadPalette(C.spread_color or "Cyan", now)
-    if total >= limit then r, g, b = 255, 85, 85 end
-
-    local fillOn = (C.spread_fill == true) and spreadFillObj ~= nil
-    local ringOn = false
-    local fillAlpha = clamp((tonumber(C.spread_fill_alpha) or 22) / 100, 0, 0.9)
-
-    pcall(function()
-        local pos = vector(cx, cy)
-        spreadCircleObj.Position = pos; spreadCircleObj.Radius = radius; spreadCircleObj.Color = color(r, g, b)
-        if fillOn then
-            spreadFillObj.Position = pos; spreadFillObj.Radius = math.max(1, radius - 1)
-            spreadFillObj.Color = color(r, g, b); spreadFillObj.Transparency = 1 - fillAlpha
-        end
-        if ringOn then
-            spreadRingObj.Position = pos; spreadRingObj.Radius = ringRadius
-            spreadRingObj.Color = color(r, g, b); spreadRingObj.Transparency = 0.35 + pulse * 0.5
-        end
-        spreadTextObj.Position = vector(cx - 115, cy + ringRadius + 6)
-        spreadTextObj.Color = color(235, 240, 250)
-    end)
-
-    local label = string.format("%s | S %.3f  I %.3f", spreadView.weapon, spreadView.spread, spreadView.inacc)
-    if label ~= spreadView.lastLabel then pcall(function() spreadTextObj.Text = label end); spreadView.lastLabel = label end
-    setSpreadDrawingsVisible(true, fillOn, ringOn)
-end)
-
-local function cleanupSpreadDrawings()
-    hideSpreadDrawings()
-    for _, obj in ipairs({ spreadCircleObj, spreadFillObj, spreadRingObj, spreadTextObj }) do
-        if obj then
-            local ok = pcall(function() obj:Remove() end)
-            if not ok then pcall(function() obj:Destroy() end) end
-        end
-    end
-    spreadCircleObj, spreadFillObj, spreadRingObj, spreadTextObj = nil, nil, nil, nil
-end
-
-local function targetSlot(e)
-    local target = e.target or e.player or e.slot
-    if type(target) == "number" or type(target) == "string" then return target end
-    if target ~= nil then return slotKey(target) end
-    return nil
-end
-
-local eventLogAt = {}
-local function dumpEvent(tag, e)
-    local now = os.clock()
-    if now - (eventLogAt[tag] or -10) < 1 then return end; eventLogAt[tag] = now
-    if type(e) ~= "table" then pcall(client.error, "[gid][event] " .. tag .. ": " .. tostring(e)); return end
-    local parts = {}; for k, v in pairs(e) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end
-    table.sort(parts); pcall(client.error, "[gid][event] " .. tag .. ": " .. table.concat(parts, ", "))
-end
-
 local function parseMissKind(e)
     local code = e.code or e.miss_code or e.type_id or e.reason_id
     if type(code) == "number" then
         if code == 1 then return "spread" elseif code == 2 then return "resolver" elseif code == 3 then return "occlusion"
         elseif code == 4 then return "death_local" elseif code == 5 then return "death_target" elseif code == 7 then return "lagcomp" end
     end
-    local r = string.lower(tostring(e.reason or e.flags or e.miss_reason or "resolver"))
+    local r = string.lower(tostring(e.reason or e.flags or e.miss_reason or "unknown"))
     if string.find(r, "spread", 1, true) then return "spread" end
     if string.find(r, "occlu", 1, true) then return "occlusion" end
     if string.find(r, "death (local)", 1, true) or string.find(r, "local death", 1, true) then return "death_local" end
     if string.find(r, "death (target)", 1, true) or string.find(r, "target death", 1, true) then return "death_target" end
     if string.find(r, "lagcomp", 1, true) or string.find(r, "lag comp", 1, true) then return "lagcomp" end
-    return "resolver"
+    if r == "resolver" or string.find(r, "resolver", 1, true) then return "resolver" end
+    return "unknown"
 end
 
 local function applyConfirmedHit(slot, shot)
@@ -1598,6 +1546,9 @@ client.set_event_callback("aim_miss", function(e)
     elseif kind == "lagcomp" then
         stats.lcBiasTicks = clamp(tonumber(e.rewind or e.delta) or 2, -8, 12)
         if slot ~= nil then local st = getST(slot); st.lcBoostUntil = now + 1.5; st.locks[st.cls] = nil end; return
+    elseif kind == "unknown" then
+        dumpEvent("aim_miss_unknown", e)
+        return
     end
     hcRecord("resolver")
     if slot ~= nil then
@@ -1624,51 +1575,264 @@ client.set_event_callback("player_death", function(e)
     end
 end)
 
-local DB_KEY = "gid_cfg_v34"; local CFG_PREFIX = "GIDCFG1:"
-local cfgShare = sCfg:new_textbox("Share code", "Paste config code here", "")
+local DB_KEY = "gid_cfg_v34"
+local CFG_PREFIX = "GID2:"
+local LEGACY_PREFIX = "GIDCFG1:"
+local cfgShare = sCfg:new_textbox("Share code", "Paste compact config here", "")
 
 local function safeConfigValue(v, depth)
-    depth = depth or 0; local t = type(v)
+    depth = depth or 0
+    local t = type(v)
     if t == "boolean" or t == "string" then return v end
-    if t == "number" then return (v == v and v ~= math.huge and v ~= -math.huge) and v or nil end
+    if t == "number" then
+        if v == v and v ~= math.huge and v ~= -math.huge then return v end
+        return nil
+    end
     if t ~= "table" or depth >= 3 then return nil end
-    local out = {}; for k, x in pairs(v) do if type(k) == "string" or type(k) == "number" then local c = safeConfigValue(x, depth + 1); if c ~= nil then out[k] = c end end end
+    local out = {}
+    for k, x in pairs(v) do
+        if type(k) == "string" or type(k) == "number" then
+            local c = safeConfigValue(x, depth + 1)
+            if c ~= nil then out[k] = c end
+        end
+    end
     return out
 end
+
 local function collectCfg()
-    local data = {}; for k, h in pairs(cfg) do local ok, v = pcall(h.get, h); if ok then local c = safeConfigValue(v); if c ~= nil then data[k] = c end end end
+    local data = {}
+    for k, h in pairs(cfg) do
+        local ok, v = pcall(h.get, h)
+        if ok then
+            local c = safeConfigValue(v)
+            if c ~= nil then data[k] = c end
+        end
+    end
     return data
 end
+
+local CFG_DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
+local function toBase36(n)
+    n = math.floor(math.max(0, tonumber(n) or 0))
+    if n == 0 then return "0" end
+    local out = ""
+    while n > 0 do
+        local r = n % 36
+        out = CFG_DIGITS:sub(r + 1, r + 1) .. out
+        n = math.floor(n / 36)
+    end
+    return out
+end
+
+local function fromBase36(str)
+    if type(str) ~= "string" or str == "" then return nil end
+    local n = 0
+    for i = 1, #str do
+        local p = CFG_DIGITS:find(string.lower(str:sub(i, i)), 1, true)
+        if not p then return nil end
+        n = n * 36 + p - 1
+    end
+    return n
+end
+
+local function cfgEscape(str)
+    return (tostring(str):gsub("([^%w%._%-~])", function(ch)
+        return string.format("%%%02X", string.byte(ch))
+    end))
+end
+
+local function cfgUnescape(str)
+    local i = 1
+    while i <= #str do
+        if str:sub(i, i) == "%" then
+            local hex = str:sub(i + 1, i + 2)
+            if #hex ~= 2 or not hex:match("^%x%x$") then return nil end
+            i = i + 3
+        else
+            i = i + 1
+        end
+    end
+    return (str:gsub("%%(%x%x)", function(hex)
+        return string.char(tonumber(hex, 16))
+    end))
+end
+
+local CFG_KEYS, CFG_INDEX = {}, {}
+for key in pairs(cfg) do CFG_KEYS[#CFG_KEYS + 1] = key end
+table.sort(CFG_KEYS)
+for i, key in ipairs(CFG_KEYS) do CFG_INDEX[key] = i end
+
+local function cfgSchema()
+    local sig = 5381
+    for i = 1, #CFG_KEYS do
+        local key = CFG_KEYS[i]
+        for j = 1, #key do
+            sig = (sig * 33 + string.byte(key, j)) % 65521
+        end
+        sig = (sig * 33 + 1) % 65521
+    end
+    return toBase36(sig), toBase36(#CFG_KEYS)
+end
+
+local function encodeCfgValue(v)
+    local t = type(v)
+    if t == "boolean" then return v and "b1" or "b0" end
+    if t == "number" then return "n" .. string.format("%.10g", v) end
+    if t == "string" then return "s" .. cfgEscape(v) end
+    if t == "table" then
+        local ok, raw = pcall(json.stringify, v)
+        if ok and type(raw) == "string" then return "j" .. cfgEscape(raw) end
+    end
+    return nil
+end
+
+local function compactCfg(data)
+    local sig, count = cfgSchema()
+    local tokens = {}
+    for i, key in ipairs(CFG_KEYS) do
+        local value = data[key]
+        if value ~= nil then
+            local encoded = encodeCfgValue(value)
+            if encoded then tokens[#tokens + 1] = toBase36(i) .. "=" .. encoded end
+        end
+    end
+    return CFG_PREFIX .. sig .. ":" .. count .. " " .. table.concat(tokens, " ")
+end
+
+local function decodeCfgValue(raw)
+    if type(raw) ~= "string" or #raw < 1 then return nil end
+    local tag, body = raw:sub(1, 1), raw:sub(2)
+    if tag == "b" then
+        if body == "1" then return true elseif body == "0" then return false end
+    elseif tag == "n" then
+        local n = tonumber(body)
+        if n and n == n and n ~= math.huge and n ~= -math.huge then return n end
+    elseif tag == "s" then
+        return cfgUnescape(body)
+    elseif tag == "j" then
+        local decoded = cfgUnescape(body)
+        if not decoded then return nil end
+        local ok, value = pcall(json.parse, decoded)
+        if ok then return safeConfigValue(value) end
+    end
+    return nil
+end
+
+local function parseCompactCfg(raw)
+    local sig, count, body = raw:match("^GID2:([%w]+):([%w]+)%s*(.*)$")
+    if not sig then return nil, "bad header" end
+    local expectedSig, expectedCount = cfgSchema()
+    if sig ~= expectedSig or count ~= expectedCount then return nil, "config version mismatch" end
+
+    local data, accepted = {}, 0
+    for token in body:gmatch("%S+") do
+        local indexText, encoded = token:match("^([%w]+)=(.+)$")
+        local index = fromBase36(indexText)
+        local key = index and CFG_KEYS[index] or nil
+        if key then
+            local value = decodeCfgValue(encoded)
+            if value ~= nil then data[key] = value; accepted = accepted + 1 end
+        end
+    end
+    return data, accepted
+end
+
 local function applyCfg(data)
-    if type(data) ~= "table" then return 0 end; local applied = 0
-    for k, v in pairs(data) do local h = cfg[k]; if h then local c = safeConfigValue(v); if c ~= nil and pcall(h.set, h, c, true) then applied = applied + 1 end end end
-    pollCfg(); pollBinds(); return applied
+    if type(data) ~= "table" then return 0 end
+    local applied = 0
+    for k, v in pairs(data) do
+        local h = cfg[k]
+        if h then
+            local c = safeConfigValue(v)
+            if c ~= nil and pcall(h.set, h, c, true) then applied = applied + 1 end
+        end
+    end
+    pollCfg()
+    pollBinds()
+    return applied
 end
+
+local function parseAnyCfg(raw)
+    if type(raw) ~= "string" then return nil, "not text" end
+    raw = raw:gsub("^%s+", ""):gsub("%s+$", "")
+    if raw:sub(1, #CFG_PREFIX) == CFG_PREFIX then
+        return parseCompactCfg(raw)
+    end
+    if raw:sub(1, #LEGACY_PREFIX) == LEGACY_PREFIX then
+        raw = raw:sub(#LEGACY_PREFIX + 1)
+    end
+    local ok, payload = pcall(json.parse, raw)
+    if not ok or type(payload) ~= "table" then return nil, "invalid json" end
+    if payload.app == "gid.lua" and type(payload.settings) == "table" then
+        return payload.settings
+    end
+    return payload.settings or payload
+end
+
 local function saveCfg()
-    local data = collectCfg(); local ok = pcall(database.write, DB_KEY, data); if ok then pcall(database.flush) end
-    local count = 0; for _ in pairs(data) do count = count + 1 end
-    toast("gid.lua", ok and ("Saved " .. tostring(count) .. " settings") or "Save failed", 1.5)
+    local code = compactCfg(collectCfg())
+    local ok = pcall(database.write, DB_KEY, { compact = code })
+    if ok then pcall(database.flush) end
+    toast("gid.lua", ok and ("Saved compact config (" .. #code .. " chars)") or "Save failed", 1.5)
 end
+
 local function loadCfg(silent)
     local ok, data = pcall(database.read, DB_KEY)
-    if not ok or type(data) ~= "table" then ok, data = pcall(database.read, "gid_cfg_v3") end
-    if not ok or type(data) ~= "table" then if not silent then toast("gid.lua", "No saved config", 1.5) end; return end
-    local n = applyCfg(data.settings or data); if not silent then toast("gid.lua", "Loaded " .. tostring(n) .. " settings", 1.5) end
+    if not ok or data == nil then ok, data = pcall(database.read, "gid_cfg_v3") end
+    if not ok or data == nil then
+        if not silent then toast("gid.lua", "No saved config", 1.5) end
+        return
+    end
+    if type(data) == "string" then
+        local parsed, result = parseAnyCfg(data)
+        if not parsed then
+            if not silent then toast("gid.lua", "Saved config is invalid: " .. tostring(result), 1.5) end
+            return
+        end
+        local n = applyCfg(parsed)
+        if not silent then toast("gid.lua", "Loaded " .. tostring(n) .. " settings", 1.5) end
+        return
+    end
+    if type(data) == "table" then
+        if type(data.compact) == "string" then
+            local parsed, result = parseAnyCfg(data.compact)
+            if not parsed then
+                if not silent then toast("gid.lua", "Saved config is invalid: " .. tostring(result), 1.5) end
+                return
+            end
+            local n = applyCfg(parsed)
+            if not silent then toast("gid.lua", "Loaded " .. tostring(n) .. " settings", 1.5) end
+            return
+        end
+        local n = applyCfg(data.settings or data)
+        if not silent then toast("gid.lua", "Loaded legacy config (" .. tostring(n) .. ")", 1.5) end
+        return
+    end
+    if not silent then toast("gid.lua", "Unsupported saved config", 1.5) end
 end
+
 local function exportCfg()
-    local ok, encoded = pcall(json.stringify, { app = "gid.lua", version = 1, script_version = VERSION, settings = collectCfg() })
-    if not ok or type(encoded) ~= "string" then toast("gid.lua", "JSON export failed", 1.5); return end
-    pcall(cfgShare.set, cfgShare, CFG_PREFIX .. encoded, true); toast("gid.lua", "Export ready — copy Share code", 2.0)
+    local code = compactCfg(collectCfg())
+    local ok = pcall(cfgShare.set, cfgShare, code, true)
+    toast("gid.lua", ok and ("Compact code ready (" .. #code .. " chars)") or "Export failed", 2.0)
 end
+
 local function importCfg()
     local okText, raw = pcall(cfgShare.get, cfgShare)
-    if not okText or type(raw) ~= "string" or raw == "" then toast("gid.lua", "Paste a share code first", 1.5); return end
-    raw = raw:gsub("^%s+", ""):gsub("%s+$", "")
-    if raw:sub(1, #CFG_PREFIX) == CFG_PREFIX then raw = raw:sub(#CFG_PREFIX + 1) end
-    local ok, payload = pcall(json.parse, raw)
-    if not ok or type(payload) ~= "table" or payload.app ~= "gid.lua" or type(payload.settings) ~= "table" then toast("gid.lua", "Invalid config", 1.5); return end
-    local n = applyCfg(payload.settings); toast("gid.lua", "Imported " .. tostring(n) .. " settings", 1.8)
+    if not okText or type(raw) ~= "string" or raw == "" then
+        toast("gid.lua", "Paste a share code first", 1.5)
+        return
+    end
+    local data, err = parseAnyCfg(raw)
+    if not data then
+        toast("gid.lua", "Invalid config: " .. tostring(err), 1.8)
+        return
+    end
+    local n = applyCfg(data)
+    toast("gid.lua", "Imported " .. tostring(n) .. " settings", 1.8)
 end
+
+
 
 sCfg:new_button("Save config", saveCfg)
 sCfg:new_button("Load config", function() loadCfg(false) end)
@@ -1693,7 +1857,7 @@ sRage:new_button("Aim telemetry: print session report", function()
 end)
 sRage:new_button("Aim telemetry: reset counters", function() AIM_DIAG.shots, AIM_DIAG.hits, AIM_DIAG.misses, AIM_DIAG.last, AIM_DIAG.reasons = 0, 0, 0, "reset", {}; toast("gid.lua", "Aim telemetry reset", 1.2) end)
 sRes:new_button("Resolver diagnostics: print miss breakdown", function()
-    diagLog("resolver", { misses = RES_DIAG.misses, last_reason = RES_DIAG.lastReason, last_target = RES_DIAG.lastTarget, spread = RES_DIAG.reasons.spread or 0, resolver = RES_DIAG.reasons.resolver or 0, lagcomp = RES_DIAG.reasons.lagcomp or 0, occlusion = RES_DIAG.reasons.occlusion or 0 })
+    diagLog("resolver", { misses = RES_DIAG.misses, last_reason = RES_DIAG.lastReason, last_target = RES_DIAG.lastTarget, spread = RES_DIAG.reasons.spread or 0, resolver = RES_DIAG.reasons.resolver or 0, lagcomp = RES_DIAG.reasons.lagcomp or 0, occlusion = RES_DIAG.reasons.occlusion or 0, unknown = RES_DIAG.reasons.unknown or 0 })
 end)
 sRes:new_button("Resolver diagnostics: reset counters", function() RES_DIAG.misses, RES_DIAG.reasons, RES_DIAG.lastReason, RES_DIAG.lastTarget = 0, {}, "reset", "none"; toast("gid.lua", "Resolver diagnostics reset", 1.2) end)
 sAA:new_button("Anti-aim monitor: print state report", function()
@@ -1716,7 +1880,9 @@ end)
 sAA:new_button("Anti-aim monitor: reset counters", function() AA_DIAG.ticks, AA_DIAG.activeTicks, AA_DIAG.stateChanges, AA_DIAG.defensiveTicks = 0, 0, 0, 0; toast("gid.lua", "Anti-aim monitor reset", 1.2) end)
 
 client.set_event_callback("shutdown", function()
-    cleanupSpreadDrawings(); setCrouch(false); pcall(releaseMoveKeys); pcall(plist.reset_all)
+    if gidNotifyGui then pcall(function() gidNotifyGui:Destroy() end) end
+    gidNotifyGui, gidNotifyStack = nil, nil
+    setCrouch(false); pcall(releaseMoveKeys); pcall(plist.reset_all)
     A("reset"); R("reset"); pcall(sounds.reset_hitsound); pcall(sounds.reset_killsound); pcall(clantag.reset)
 end)
 
