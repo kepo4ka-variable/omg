@@ -1,4 +1,4 @@
-local VERSION = "4.15"
+local VERSION = "4.16"
 local ICON = "rbxassetid://10734975692"
 local SPLASH_AVATAR = "rbxassetid://78631036205622"
 local SPLASH_AVATAR_THUMB = "rbxthumb://type=Asset&id=78631036205622&w=420&h=420"
@@ -53,6 +53,20 @@ end
 local gidNotifyGui, gidNotifyStack, gidNotifyOrder
 gidNotifyOrder = 0
 
+local function getViewportWidth()
+    local width = 1280
+    pcall(function()
+        local camera = workspace.CurrentCamera
+        if camera then width = camera.ViewportSize.X end
+    end)
+    return tonumber(width) or 1280
+end
+
+local function isTouchDevice()
+    local ok, value = pcall(input.is_touch)
+    return (ok and value == true) or getViewportWidth() < 700
+end
+
 local function toast(title, message, dur)
     local ok, err = pcall(function()
         local TweenService = game:GetService("TweenService")
@@ -71,7 +85,9 @@ local function toast(title, message, dur)
             gidNotifyStack.Name = "Stack"
             gidNotifyStack.AnchorPoint = Vector2.new(0.5, 0)
             gidNotifyStack.Position = UDim2.new(0.5, 0, 0.5, 30)
-            gidNotifyStack.Size = UDim2.fromOffset(420, 0)
+            local touch = isTouchDevice()
+            local noticeWidth = math.max(240, math.min(420, getViewportWidth() - (touch and 24 or 40)))
+            gidNotifyStack.Size = UDim2.fromOffset(noticeWidth, 0)
             gidNotifyStack.AutomaticSize = Enum.AutomaticSize.Y
             gidNotifyStack.BackgroundTransparency = 1
             gidNotifyStack.Parent = gidNotifyGui
@@ -87,7 +103,8 @@ local function toast(title, message, dur)
         local row = Instance.new("Frame")
         row.Name = "Notice"
         row.LayoutOrder = gidNotifyOrder
-        row.Size = UDim2.fromOffset(410, 27)
+        local touch = isTouchDevice()
+        row.Size = UDim2.new(1, 0, 0, touch and 34 or 27)
         row.BackgroundColor3 = Color3.fromRGB(31, 32, 35)
         row.BackgroundTransparency = 1
         row.BorderSizePixel = 0
@@ -108,7 +125,7 @@ local function toast(title, message, dur)
         heading.Position = UDim2.fromOffset(11, 0)
         heading.Size = UDim2.new(1, -22, 1, 0)
         heading.Font = Enum.Font.GothamMedium
-        heading.TextSize = 10
+        heading.TextSize = touch and 12 or 10
         heading.TextXAlignment = Enum.TextXAlignment.Left
         heading.TextColor3 = Color3.fromRGB(235, 236, 238)
         heading.TextTransparency = 1
@@ -158,6 +175,9 @@ local function showWelcomeSplash()
     local ok, err = pcall(function()
         preloadSplashAvatar()
         local TweenService = game:GetService("TweenService")
+        local touch = isTouchDevice()
+        local viewportWidth = getViewportWidth()
+        local avatarSize = math.max(76, math.min(112, math.floor(viewportWidth * 0.22)))
         local screenGui = Instance.new("ScreenGui")
         screenGui.Name = "GIDWelcomeSplash"
         screenGui.IgnoreGuiInset = true
@@ -183,7 +203,7 @@ local function showWelcomeSplash()
         avatar.BackgroundTransparency = 1
         avatar.AnchorPoint = Vector2.new(0.5, 0.5)
         avatar.Position = UDim2.new(0.5, 0, 0.285, 0)
-        avatar.Size = UDim2.fromOffset(112, 112)
+        avatar.Size = UDim2.fromOffset(avatarSize, avatarSize)
         avatar.Image = SPLASH_AVATAR
         avatar.ImageColor3 = Color3.fromRGB(255, 255, 255)
         avatar.ImageTransparency = 1
@@ -231,8 +251,9 @@ local function showWelcomeSplash()
         title.Font = Enum.Font.Arcade
         title.Text = "WELCOME TO GOD IN DEADS"
         title.TextColor3 = Color3.fromRGB(255, 255, 255)
-        title.TextSize = 25
-        title.TextScaled = false
+        title.TextSize = touch and 16 or 25
+        title.TextScaled = touch
+        title.TextWrapped = true
         title.TextTransparency = 1
         title.TextStrokeTransparency = 1
         title.TextXAlignment = Enum.TextXAlignment.Center
@@ -249,8 +270,9 @@ local function showWelcomeSplash()
         creator.Font = Enum.Font.Arcade
         creator.Text = "CREATED BY NOWHUD"
         creator.TextColor3 = Color3.fromRGB(190, 190, 198)
-        creator.TextSize = 12
-        creator.TextScaled = false
+        creator.TextSize = touch and 10 or 12
+        creator.TextScaled = touch
+        creator.TextWrapped = true
         creator.TextTransparency = 1
         creator.TextStrokeTransparency = 1
         creator.TextXAlignment = Enum.TextXAlignment.Center
@@ -502,23 +524,21 @@ local function evalBindRecoded(key, blocked)
     local physDown = (not blocked) and keyDown(keyName) or false
     local active = false
 
-    if mode == "Always" then
+    if rawState ~= nil then
+        -- new_keybind handles its own selected key and mode; get() is the live active state.
+        active = rawState == true and not blocked
+        rt.toggled = active
+        rt.prevRaw = rawState == true
+    elseif mode == "Always" then
         active = true
     elseif mode == "Toggle" then
-        local edgeSource = (rawState ~= nil) and rawState or physDown
-        if not blocked and edgeSource and not rt.prevRaw then
+        if not blocked and physDown and not rt.prevRaw then
             rt.toggled = not rt.toggled
         end
-        rt.prevRaw = edgeSource
+        rt.prevRaw = physDown
         active = rt.toggled
     else
-        if blocked then
-            active = false
-        elseif rawState ~= nil then
-            active = rawState or physDown
-        else
-            active = physDown
-        end
+        active = not blocked and physDown
         rt.prevRaw = physDown
     end
 
@@ -531,7 +551,7 @@ local function evalBindRecoded(key, blocked)
         pressed = pressed,
         released = released,
         mode = mode,
-        key = keyName or "",
+        key = parsedKey or (rawState ~= nil and "native" or keyName or ""),
     }
     return active
 end
@@ -1647,6 +1667,36 @@ local DB_KEY = "gid_cfg_v34"
 local CFG_PREFIX = "GID2:"
 local LEGACY_PREFIX = "GIDCFG1:"
 local cfgShare = sCfg:new_textbox("Share code", "Paste compact config here", "")
+local cloudWorkerUrl = sCfg:new_textbox("Cloudflare Worker URL", "https://your-worker.workers.dev", "")
+local cloudConfigCode = sCfg:new_textbox("Cloud config code", "12-character code", "")
+
+local function restoreCloudDetails()
+    local ok, saved = pcall(database.read, "gid_cloud_refs")
+    if not ok or type(saved) ~= "table" then return end
+    if type(saved.url) == "string" then pcall(cloudWorkerUrl.set, cloudWorkerUrl, saved.url, true) end
+    if type(saved.code) == "string" then pcall(cloudConfigCode.set, cloudConfigCode, saved.code, true) end
+end
+
+local function saveCloudDetails()
+    local okUrl, url = pcall(cloudWorkerUrl.get, cloudWorkerUrl)
+    local okCode, code = pcall(cloudConfigCode.get, cloudConfigCode)
+    if not okUrl or not okCode then
+        toast("CLOUD", "Could not read Worker fields", 1.6)
+        return
+    end
+    local called, result = pcall(database.write, "gid_cloud_refs", {
+        url = tostring(url or ""),
+        code = tostring(code or "")
+    })
+    local ok = called and result ~= false
+    if ok then
+        local flushed, flushResult = pcall(database.flush)
+        ok = flushed and flushResult ~= false
+    end
+    toast("CLOUD", ok and "Worker URL and code remembered" or "Could not save Worker details", 1.6)
+end
+
+restoreCloudDetails()
 
 local function safeConfigValue(v, depth)
     depth = depth or 0
@@ -1670,10 +1720,12 @@ end
 local function collectCfg()
     local data = {}
     for k, h in pairs(cfg) do
-        local ok, v = pcall(h.get, h)
-        if ok then
-            local c = safeConfigValue(v)
-            if c ~= nil then data[k] = c end
+        if not KB[k] then
+            local ok, v = pcall(h.get, h)
+            if ok then
+                local c = safeConfigValue(v)
+                if c ~= nil then data[k] = c end
+            end
         end
     end
     return data
@@ -1810,9 +1862,12 @@ local function applyCfg(data)
     local applied = 0
     for k, v in pairs(data) do
         local h = cfg[k]
-        if h then
+        if h and not KB[k] then
             local c = safeConfigValue(v)
-            if c ~= nil and pcall(h.set, h, c, true) then applied = applied + 1 end
+            if c ~= nil then
+                local okSet, result = pcall(h.set, h, c, true)
+                if okSet and result ~= false then applied = applied + 1 end
+            end
         end
     end
     pollCfg()
@@ -1839,8 +1894,12 @@ end
 
 local function saveCfg()
     local code = compactCfg(collectCfg())
-    local ok = pcall(database.write, DB_KEY, { compact = code })
-    if ok then pcall(database.flush) end
+    local called, result = pcall(database.write, DB_KEY, { compact = code })
+    local ok = called and result ~= false
+    if ok then
+        local flushed, flushResult = pcall(database.flush)
+        ok = flushed and flushResult ~= false
+    end
     toast("gid.lua", ok and ("Saved compact config (" .. #code .. " chars)") or "Save failed", 1.5)
 end
 
@@ -1900,12 +1959,72 @@ local function importCfg()
     toast("gid.lua", "Imported " .. tostring(n) .. " settings", 1.8)
 end
 
+local function loadCloudCfg()
+    local okUrl, base = pcall(cloudWorkerUrl.get, cloudWorkerUrl)
+    local okCode, code = pcall(cloudConfigCode.get, cloudConfigCode)
+    base = okUrl and tostring(base or "") or ""
+    code = okCode and tostring(code or "") or ""
+    base = base:gsub("%s+", ""):gsub("/+$", "")
+    code = code:upper():gsub("%s+", "")
+    if not base:match("^https://[%w%.%-]+") then
+        toast("CLOUD", "Enter a valid HTTPS Worker URL", 1.8)
+        return
+    end
+    if not code:match("^[A-Z0-9]+$") or #code < 3 or #code > 48 then
+        toast("CLOUD", "Invalid config code", 1.8)
+        return
+    end
+
+    local response = request({
+        Url = base .. "/cfg?id=" .. code,
+        Method = "GET",
+        Headers = { ["Accept"] = "application/json" }
+    })
+    if type(response) ~= "table" or response.Success ~= true then
+        local detail = type(response) == "table" and (response.Error or response.StatusCode or response.StatusMessage) or "No response"
+        toast("CLOUD", "Load failed: " .. tostring(detail), 2.2)
+        return
+    end
+
+    local decodedOk, remote = pcall(json.parse, tostring(response.Body or ""))
+    if not decodedOk or type(remote) ~= "table" then
+        toast("CLOUD", "Worker returned invalid JSON", 2.0)
+        return
+    end
+    local payload = remote.data or remote.settings
+    local parsed, parseErr
+    if type(payload) == "string" then
+        parsed, parseErr = parseAnyCfg(payload)
+    elseif type(payload) == "table" then
+        if type(payload.compact) == "string" then
+            parsed, parseErr = parseAnyCfg(payload.compact)
+        else
+            parsed = payload.settings or payload
+        end
+    end
+    if type(parsed) ~= "table" then
+        toast("CLOUD", "Invalid config: " .. tostring(parseErr or "empty payload"), 2.0)
+        return
+    end
+    local applied = applyCfg(parsed)
+    toast("CLOUD", "Loaded " .. tostring(applied) .. " settings [" .. code .. "]", 2.0)
+end
+
+local function startCloudLoad()
+    task.spawn(function()
+        local ok, err = pcall(loadCloudCfg)
+        if not ok then toast("CLOUD", "Request error: " .. tostring(err), 2.0) end
+    end)
+end
 
 
 sCfg:new_button("Save config", saveCfg)
 sCfg:new_button("Load config", function() loadCfg(false) end)
 sCfg:new_button("Export share code", exportCfg)
 sCfg:new_button("Import share code", importCfg)
+sCfg:new_button("Load from Cloudflare", startCloudLoad)
+sCfg:new_button("Remember Cloud URL / code", saveCloudDetails)
+sCfg:new_label("Cloud upload is managed on the Worker website; this client only loads by code.")
 sCfg:new_button("Reset resolver / desync memory", function() resetTrackers(); D.bad, D.bias = {}, false; toast("gid.lua", "Memory reset", 1.2) end)
 sCfg:new_button("Dump UI flags to console", function()
     local ok, list = pcall(ui.list)
