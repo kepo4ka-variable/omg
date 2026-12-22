@@ -1,4 +1,4 @@
-local VERSION = "4.12"
+local VERSION = "4.15"
 local ICON = "rbxassetid://10734975692"
 local SPLASH_AVATAR = "rbxassetid://78631036205622"
 local SPLASH_AVATAR_THUMB = "rbxthumb://type=Asset&id=78631036205622&w=420&h=420"
@@ -70,15 +70,15 @@ local function toast(title, message, dur)
             gidNotifyStack = Instance.new("Frame")
             gidNotifyStack.Name = "Stack"
             gidNotifyStack.AnchorPoint = Vector2.new(0.5, 0)
-            gidNotifyStack.Position = UDim2.new(0.5, 0, 0.5, 26)
-            gidNotifyStack.Size = UDim2.fromOffset(330, 0)
+            gidNotifyStack.Position = UDim2.new(0.5, 0, 0.5, 30)
+            gidNotifyStack.Size = UDim2.fromOffset(420, 0)
             gidNotifyStack.AutomaticSize = Enum.AutomaticSize.Y
             gidNotifyStack.BackgroundTransparency = 1
             gidNotifyStack.Parent = gidNotifyGui
 
             local layout = Instance.new("UIListLayout")
             layout.SortOrder = Enum.SortOrder.LayoutOrder
-            layout.Padding = UDim.new(0, 5)
+            layout.Padding = UDim.new(0, 4)
             layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
             layout.Parent = gidNotifyStack
         end
@@ -87,63 +87,54 @@ local function toast(title, message, dur)
         local row = Instance.new("Frame")
         row.Name = "Notice"
         row.LayoutOrder = gidNotifyOrder
-        row.Size = UDim2.fromOffset(310, 42)
-        row.BackgroundColor3 = Color3.fromRGB(20, 21, 25)
+        row.Size = UDim2.fromOffset(410, 27)
+        row.BackgroundColor3 = Color3.fromRGB(31, 32, 35)
         row.BackgroundTransparency = 1
         row.BorderSizePixel = 0
         row.Parent = gidNotifyStack
 
         local corner = Instance.new("UICorner")
-        corner.CornerRadius = UDim.new(0, 4)
+        corner.CornerRadius = UDim.new(1, 0)
         corner.Parent = row
 
-        local edge = Instance.new("Frame")
-        edge.Size = UDim2.new(0, 2, 1, -12)
-        edge.Position = UDim2.fromOffset(0, 6)
-        edge.BackgroundColor3 = Color3.fromRGB(105, 190, 220)
-        edge.BackgroundTransparency = 1
-        edge.BorderSizePixel = 0
-        edge.Parent = row
+        local outline = Instance.new("UIStroke")
+        outline.Color = Color3.fromRGB(112, 115, 121)
+        outline.Thickness = 1
+        outline.Transparency = 1
+        outline.Parent = row
 
         local heading = Instance.new("TextLabel")
         heading.BackgroundTransparency = 1
-        heading.Position = UDim2.fromOffset(12, 4)
-        heading.Size = UDim2.new(1, -24, 0, 15)
+        heading.Position = UDim2.fromOffset(11, 0)
+        heading.Size = UDim2.new(1, -22, 1, 0)
         heading.Font = Enum.Font.GothamMedium
-        heading.TextSize = 11
+        heading.TextSize = 10
         heading.TextXAlignment = Enum.TextXAlignment.Left
-        heading.TextColor3 = Color3.fromRGB(225, 228, 232)
+        heading.TextColor3 = Color3.fromRGB(235, 236, 238)
         heading.TextTransparency = 1
-        heading.Text = tostring(title or "gid.lua")
+        heading.TextTruncate = Enum.TextTruncate.AtEnd
+        heading.RichText = true
+        local function safeText(value)
+            return tostring(value or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+        end
+        local accent = safeText(title or "gid.lua"):upper()
+        local bodyText = safeText(message or ""):upper()
+        local accentColor = tostring(title):upper() == "KILLED" and "#E7B76B" or "#A8D9E8"
+        heading.Text = '<font color="' .. accentColor .. '">' .. accent .. '</font>  ' .. bodyText
         heading.Parent = row
-
-        local body = Instance.new("TextLabel")
-        body.BackgroundTransparency = 1
-        body.Position = UDim2.fromOffset(12, 19)
-        body.Size = UDim2.new(1, -24, 0, 17)
-        body.Font = Enum.Font.Gotham
-        body.TextSize = 11
-        body.TextXAlignment = Enum.TextXAlignment.Left
-        body.TextColor3 = Color3.fromRGB(155, 162, 172)
-        body.TextTransparency = 1
-        body.TextTruncate = Enum.TextTruncate.AtEnd
-        body.Text = tostring(message or "")
-        body.Parent = row
 
         local enterInfo = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
         TweenService:Create(row, enterInfo, { BackgroundTransparency = 0.12 }):Play()
-        TweenService:Create(edge, enterInfo, { BackgroundTransparency = 0 }):Play()
+        TweenService:Create(outline, enterInfo, { Transparency = 0.35 }):Play()
         TweenService:Create(heading, enterInfo, { TextTransparency = 0 }):Play()
-        TweenService:Create(body, enterInfo, { TextTransparency = 0 }):Play()
 
         task.delay(math.max(0.6, tonumber(dur) or 1.2), function()
             if not row or not row.Parent then return end
             local fade = TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
             local tweens = {
                 TweenService:Create(row, fade, { BackgroundTransparency = 1 }),
-                TweenService:Create(edge, fade, { BackgroundTransparency = 1 }),
+                TweenService:Create(outline, fade, { Transparency = 1 }),
                 TweenService:Create(heading, fade, { TextTransparency = 1 }),
-                TweenService:Create(body, fade, { TextTransparency = 1 }),
             }
             for _, tween in ipairs(tweens) do tween:Play() end
             tweens[1].Completed:Wait()
@@ -332,6 +323,7 @@ local function showWelcomeSplash()
 end
 
 showWelcomeSplash()
+
 
 local function getPingMs()
     local lp = Players.LocalPlayer
@@ -766,6 +758,16 @@ local function slotKey(plr)
     local ok, s = pcall(entity.get_player_slot, plr)
     if ok and s ~= nil then return s end
     return plr
+end
+
+local function targetSlot(e)
+    if type(e) ~= "table" then return nil end
+    local target = e.target
+    if target == nil then target = e.player end
+    if target == nil then target = e.slot or e.victim end
+    if target == nil then return nil end
+    if type(target) == "number" or type(target) == "string" then return target end
+    return slotKey(target)
 end
 
 local function newState()
@@ -1511,23 +1513,89 @@ client.set_event_callback("aim_fire", function(e)
     S.shotN = S.shotN + 1; if S.shotN % 24 == 0 then purgeShots() end; dtAssist(shot)
 end)
 
+local HITGROUP_NAMES = {
+    [0] = "BODY", [1] = "HEAD", [2] = "CHEST", [3] = "STOMACH",
+    [4] = "LEFT ARM", [5] = "RIGHT ARM", [6] = "LEFT LEG", [7] = "RIGHT LEG",
+    [8] = "NECK"
+}
+
+local function hitlogName(e, slot)
+    local name = e.name or e.player_name or e.victim_name
+    if type(name) == "string" and name ~= "" then return name end
+    local who = e.player or e.target or e.victim
+    if who ~= nil and type(who) ~= "number" and type(who) ~= "string" then
+        local ok, value = pcall(function() return who.Name or who.name end)
+        if ok and type(value) == "string" and value ~= "" then return value end
+    end
+    if slot ~= nil then
+        local ok, value = pcall(entity.get_player_name, slot)
+        if ok and type(value) == "string" and value ~= "" then return value end
+    end
+    return "PLAYER"
+end
+
+local function hitlogWhere(e)
+    local value = e.hitgroup_name or e.hitbox_name
+    if type(value) == "string" and value ~= "" then return string.upper(value) end
+    value = e.hitbox or e.hitgroup
+    if type(value) == "string" and value ~= "" then return string.upper(value) end
+    local numeric = tonumber(value)
+    return HITGROUP_NAMES[numeric] or "BODY"
+end
+
+local function showHitlog(e, slot, damage)
+    local name = hitlogName(e, slot)
+    local health = tonumber(e.health_remaining or e.remaining_health or e.health)
+    if damage > 100 or (health ~= nil and health <= 0) then
+        toast("KILLED", name, 2.4)
+        return
+    end
+    local hpText = health and tostring(math.max(0, math.floor(health))) or "?"
+    local line = name .. " IN THE " .. hitlogWhere(e) .. " FOR " ..
+        tostring(math.floor(damage)) .. " DAMAGE (" .. hpText .. " HEALTH LEFT)"
+    toast("HIT", line, 2.0)
+end
+
 client.set_event_callback("player_hurt", function(e)
     if type(e) ~= "table" then dumpEvent("player_hurt", e); return end
-    local lpl = entity.get_local_player(); local mySlot = lpl and slotKey(lpl) or nil
-    if e.attacker ~= nil and e.attacker ~= lpl and e.attacker ~= mySlot then return end
-    if (tonumber(e.damage) or 0) <= 0 then return end
-    local v = e.slot or e.victim; local slot = (type(v) == "number" or type(v) == "string") and v or (v and slotKey(v))
-    local shot = slot ~= nil and LASTSHOT[slot] or nil; if shot then LASTSHOT[slot] = nil end
+    local lpl = entity.get_local_player()
+    local mySlot = lpl and slotKey(lpl) or nil
+    local attacker = e.attacker
+    if attacker ~= nil then
+        local attackerSlot = (type(attacker) == "number" or type(attacker) == "string") and attacker or slotKey(attacker)
+        if attacker ~= lpl and attackerSlot ~= mySlot then return end
+    end
+    local damage = tonumber(e.damage) or 0
+    if damage <= 0 then return end
+
+    local victim = e.slot or e.victim or e.player or e.target
+    local slot = (type(victim) == "number" or type(victim) == "string") and victim or (victim and slotKey(victim))
+    local now = os.clock()
+    local previousAck = slot ~= nil and HURT_ACK[slot] or nil
+    if previousAck and now - previousAck <= 0.25 then return end
+
+    local shot = slot ~= nil and LASTSHOT[slot] or nil
+    if shot then LASTSHOT[slot] = nil end
     applyConfirmedHit(slot, shot)
+    showHitlog(e, slot, damage)
 end)
 
 client.set_event_callback("aim_hit", function(e)
     if type(e) ~= "table" then dumpEvent("aim_hit", e); return end
-    local slot = targetSlot(e); local now = os.clock(); local dmg = tonumber(e.damage) or 0
-    local shot = takeShot(e, slot); local ack = slot and HURT_ACK[slot]
-    if ack and (now - ack) <= 0.25 then return end
-    if C.res_strict_hurt and dmg <= 0 then dumpEvent("aim_hit_unconfirmed", e); return end
-    if dmg <= 0 then dumpEvent("aim_hit_without_damage", e); return end
+    local slot = targetSlot(e)
+    local now = os.clock()
+    local damage = tonumber(e.damage) or 0
+    if damage <= 0 then dumpEvent("aim_hit_without_damage", e); return end
+
+    local previousAck = slot ~= nil and HURT_ACK[slot] or nil
+    if previousAck and now - previousAck <= 0.25 then return end
+
+    local shot = takeShot(e, slot)
+    if C.res_strict_hurt and damage <= 0 then
+        dumpEvent("aim_hit_unconfirmed", e)
+        return
+    end
+    showHitlog(e, slot, damage)
     applyConfirmedHit(slot, shot)
 end)
 
