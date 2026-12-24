@@ -1,5 +1,5 @@
 --[[
-    BANIN UI - Public Interface Package
+    ZENIN UI - Public Interface Package
     Version: 1.2.0
 
     This file contains the menu layout and its public control interface only.
@@ -7,46 +7,46 @@
     rendering hooks, remote requests, or configuration storage.
 
     Load this file in an environment that provides the documented SynUI
-    menu API. The returned BANIN table exposes control values and callbacks
+    menu API. The returned ZENIN table exposes control values and callbacks
     so a separate, trusted implementation can connect its own behavior.
 
     Quick start:
-        local BANIN = dofile("BANIN_UI_Public.lua")
-        local enabled = BANIN.Get("Aimbot Enabled", false)
-        BANIN.On("Aimbot Enabled", function(value)
+        local ZENIN = dofile("ZENIN_UI_Public.lua")
+        local enabled = ZENIN.Get("Aimbot Enabled", false)
+        ZENIN.On("Aimbot Enabled", function(value)
             print("Aimbot Enabled:", value)
         end)
 
     Public API:
-        BANIN.Get(name, fallback)  Read a control value.
-        BANIN.Set(name, value)     Update a writable control.
-        BANIN.GetAll()             Return a snapshot of all control values.
-        BANIN.On(name, callback)   Subscribe to a control or button event.
-        BANIN.Pages                Access the created menu pages.
-        BANIN.Elements             Access the underlying element handles.
+        ZENIN.Get(name, fallback)  Read a control value.
+        ZENIN.Set(name, value)     Update a writable control.
+        ZENIN.GetAll()             Return a snapshot of all control values.
+        ZENIN.On(name, callback)   Subscribe to a control or button event.
+        ZENIN.Pages                Access the created menu pages.
+        ZENIN.Elements             Access the underlying element handles.
 
     Keep storage credentials and server-side authorization outside this file.
 ]]
 
-local BANIN = {}
-BANIN.Name = "BANIN"
-BANIN.Version = "1.2.0"
-BANIN.State = {}
-BANIN.Elements = {}
-BANIN.Callbacks = {}
-BANIN.Pages = {}
-BANIN.Sections = {}
-BANIN.Ready = false
+local ZENIN = {}
+ZENIN.Name = "ZENIN"
+ZENIN.Version = "1.2.0"
+ZENIN.State = {}
+ZENIN.Elements = {}
+ZENIN.Callbacks = {}
+ZENIN.Pages = {}
+ZENIN.Sections = {}
+ZENIN.Ready = false
 
 -- Register an event listener. Multiple listeners may subscribe to one control.
-function BANIN.On(name, callback)
-    assert(type(name) == "string" and name ~= "", "BANIN.On: invalid element name")
-    assert(type(callback) == "function", "BANIN.On: callback must be a function")
+function ZENIN.On(name, callback)
+    assert(type(name) == "string" and name ~= "", "ZENIN.On: invalid element name")
+    assert(type(callback) == "function", "ZENIN.On: callback must be a function")
 
-    local listeners = BANIN.Callbacks[name]
+    local listeners = ZENIN.Callbacks[name]
     if not listeners then
         listeners = {}
-        BANIN.Callbacks[name] = listeners
+        ZENIN.Callbacks[name] = listeners
     end
 
     listeners[#listeners + 1] = callback
@@ -54,57 +54,57 @@ function BANIN.On(name, callback)
 end
 
 -- Read the live widget value when possible, then fall back to the cached state.
-function BANIN.Get(name, fallback)
-    local element = BANIN.Elements[name]
+function ZENIN.Get(name, fallback)
+    local element = ZENIN.Elements[name]
     if element and type(element.get) == "function" then
         local ok, value = pcall(element.get, element)
         if ok then
-            BANIN.State[name] = value
+            ZENIN.State[name] = value
             return value
         end
     end
-    local value = BANIN.State[name]
+    local value = ZENIN.State[name]
     if value == nil then return fallback end
     return value
 end
 
 -- Update a widget through its public handle. The second return value is an error.
-function BANIN.Set(name, value, silent)
-    local element = BANIN.Elements[name]
+function ZENIN.Set(name, value, silent)
+    local element = ZENIN.Elements[name]
     if not element or type(element.set) ~= "function" then
         return false, "Unknown or read-only element: " .. tostring(name)
     end
     local ok, err = pcall(element.set, element, value, silent == true)
     if not ok then return false, tostring(err) end
-    BANIN.State[name] = value
+    ZENIN.State[name] = value
     return true
 end
 
 -- Return a fresh snapshot; callers can safely edit this table without changing UI state.
-function BANIN.GetAll()
+function ZENIN.GetAll()
     local values = {}
-    for name in pairs(BANIN.Elements) do
-        values[name] = BANIN.Get(name)
+    for name in pairs(ZENIN.Elements) do
+        values[name] = ZENIN.Get(name)
     end
     return values
 end
 
 -- Return a registered widget or page without exposing internal lookup logic.
-function BANIN.GetElement(name)
-    return BANIN.Elements[name]
+function ZENIN.GetElement(name)
+    return ZENIN.Elements[name]
 end
 
-function BANIN.GetPage(name)
-    return BANIN.Pages[name]
+function ZENIN.GetPage(name)
+    return ZENIN.Pages[name]
 end
 
 local function emit(name, ...)
-    local listeners = BANIN.Callbacks[name]
+    local listeners = ZENIN.Callbacks[name]
     if not listeners then return end
     for i = 1, #listeners do
         local ok, err = pcall(listeners[i], ...)
         if not ok and type(client) == "table" and type(client.log) == "function" then
-            pcall(client.log, "[BANIN] callback " .. name .. ": " .. tostring(err))
+            pcall(client.log, "[ZENIN] callback " .. name .. ": " .. tostring(err))
         end
     end
 end
@@ -123,19 +123,19 @@ local ICONS = {
 local function bind(section, kind, name, ...)
     local method = section[kind]
     if type(method) ~= "function" then
-        error("BANIN UI: API method missing: " .. tostring(kind), 2)
+        error("ZENIN UI: API method missing: " .. tostring(kind), 2)
     end
     local element = method(section, name, ...)
-    BANIN.Elements[name] = element
+    ZENIN.Elements[name] = element
     if element and type(element.get) == "function" then
         local ok, value = pcall(element.get, element)
-        if ok then BANIN.State[name] = value end
+        if ok then ZENIN.State[name] = value end
     end
     -- Buttons receive their action in the constructor. Replacing that callback
     -- with a value-change listener would silently disable the button action.
     if kind ~= "new_button" and element and type(element.set_callback) == "function" then
         element:set_callback(function(value)
-            BANIN.State[name] = value
+            ZENIN.State[name] = value
             emit(name, value)
         end)
     end
@@ -145,20 +145,20 @@ end
 -- All public pages are created through this helper so they remain discoverable.
 local function tab(name, icon)
     if type(menu) ~= "table" or type(menu.new_tab) ~= "function" then
-        error("BANIN UI requires menu.new_tab from the documented Lua API")
+        error("ZENIN UI requires menu.new_tab from the documented Lua API")
     end
     local page = menu.new_tab(name, icon)
-    BANIN.Pages[name] = page
+    ZENIN.Pages[name] = page
     return page
 end
 
 -- Sections are split between the left and right columns of each page.
 local function section(page, name, side)
     if not page or type(page.new_section) ~= "function" then
-        error("BANIN UI: new_section is unavailable")
+        error("ZENIN UI: new_section is unavailable")
     end
     local sec = page:new_section(name, side or "Left")
-    BANIN.Sections[name] = sec
+    ZENIN.Sections[name] = sec
     return sec
 end
 
@@ -191,7 +191,7 @@ local function button(sec, name, callback)
 end
 
 -- AIM: control layout only; runtime behavior is supplied by the host script.
-local aimPage = tab("BANIN | Aim", ICONS.Aim)
+local aimPage = tab("ZENIN | Aim", ICONS.Aim)
 local aimMain = section(aimPage, "Aimbot", "Left")
 local aimTarget = section(aimPage, "Target Selection", "Right")
 local aimAccuracy = section(aimPage, "Accuracy", "Left")
@@ -221,7 +221,7 @@ toggle(aimAdvanced, "Target Lock", false)
 slider(aimAdvanced, "Target Switch Delay", 0, 1000, 100, 0, " ms")
 
 -- ANTI AIM: controls are intentionally independent of any angle override logic.
-local aaPage = tab("BANIN | Anti-Aim", ICONS.AntiAim)
+local aaPage = tab("ZENIN | Anti-Aim", ICONS.AntiAim)
 local aaMain = section(aaPage, "Anti-Aim", "Left")
 local aaYaw = section(aaPage, "Yaw Settings", "Right")
 local aaPitch = section(aaPage, "Pitch Settings", "Left")
@@ -246,7 +246,7 @@ toggle(aaExtra, "Edge Detection", false)
 toggle(aaExtra, "Avoid Overlap", true)
 
 -- RESOLVER: exposes tuning values and diagnostic display preferences.
-local resolverPage = tab("BANIN | Resolver", ICONS.Resolver)
+local resolverPage = tab("ZENIN | Resolver", ICONS.Resolver)
 local resolverMain = section(resolverPage, "Resolver", "Left")
 local resolverLogic = section(resolverPage, "Analysis", "Right")
 local resolverVisual = section(resolverPage, "Diagnostics", "Left")
@@ -271,7 +271,7 @@ slider(resolverExtra, "Evidence Decay", 0, 100, 10, 0, "%")
 toggle(resolverExtra, "Reset Learning On Round", false)
 
 -- VISUALS: presentation settings only; no overlay renderer is created here.
-local visualsPage = tab("BANIN | Visuals", ICONS.Visuals)
+local visualsPage = tab("ZENIN | Visuals", ICONS.Visuals)
 local visualsMain = section(visualsPage, "Player Overlay", "Left")
 local visualsStyle = section(visualsPage, "Appearance", "Right")
 local visualsWorld = section(visualsPage, "World", "Left")
@@ -301,7 +301,7 @@ toggle(visualsHud, "Hit Logs", false)
 combo(visualsHud, "Notification Position", {"Center", "Bottom Right", "Top Right"}, "Center")
 
 -- MISC: general options and convenience controls.
-local miscPage = tab("BANIN | Misc", ICONS.Misc)
+local miscPage = tab("ZENIN | Misc", ICONS.Misc)
 local miscMovement = section(miscPage, "Movement", "Left")
 local miscUtility = section(miscPage, "Utilities", "Right")
 local miscAudio = section(miscPage, "Audio Feedback", "Left")
@@ -327,7 +327,7 @@ toggle(miscOther, "Show Notifications", true)
 toggle(miscOther, "Enable Debug Output", false)
 
 -- CONFIGS: buttons emit events; connect them to a separate local/cloud provider.
-local configPage = tab("BANIN | Configs", ICONS.Configs)
+local configPage = tab("ZENIN | Configs", ICONS.Configs)
 local localConfig = section(configPage, "Local Configurations", "Left")
 local cloudConfig = section(configPage, "Cloud Configurations", "Right")
 local configInfo = section(configPage, "Configuration Details", "Left")
@@ -349,7 +349,7 @@ label(configInfo, "Cloud publishing must validate the creator username on the se
 label(configInfo, "Never trust client-supplied owner data for edit or delete permissions.")
 
 -- SETTINGS: appearance and menu preferences.
-local settingsPage = tab("BANIN | Settings", ICONS.Settings)
+local settingsPage = tab("ZENIN | Settings", ICONS.Settings)
 local interface = section(settingsPage, "Interface", "Left")
 local accent = section(settingsPage, "Appearance", "Right")
 local menuControl = section(settingsPage, "Menu Control", "Left")
@@ -370,20 +370,20 @@ keybind(menuControl, "Menu Toggle", "Toggle", "RightShift")
 toggle(menuControl, "Unlock Cursor When Open", true)
 toggle(menuControl, "Restore Cursor When Closed", true)
 toggle(menuControl, "Remember Last Tab", true)
-label(about, "BANIN UI")
+label(about, "ZENIN UI")
 label(about, "Public interface package")
-label(about, "Version " .. BANIN.Version)
+label(about, "Version " .. ZENIN.Version)
 label(about, "Built for the documented SynUI Lua API")
-label(about, "Controls are exposed through BANIN.Get, BANIN.Set and BANIN.On")
+label(about, "Controls are exposed through ZENIN.Get, ZENIN.Set and ZENIN.On")
 
-BANIN.Ready = true
+ZENIN.Ready = true
 
 if type(client) == "table" and type(client.log) == "function" then
-    pcall(client.log, string.format("[BANIN] interface %s initialized (%d controls)", BANIN.Version, (function()
+    pcall(client.log, string.format("[ZENIN] interface %s initialized (%d controls)", ZENIN.Version, (function()
         local count = 0
-        for _ in pairs(BANIN.Elements) do count = count + 1 end
+        for _ in pairs(ZENIN.Elements) do count = count + 1 end
         return count
     end)()))
 end
 
-return BANIN
+return ZENIN
