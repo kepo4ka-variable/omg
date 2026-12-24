@@ -1,4 +1,4 @@
-local VERSION = "6.0"
+local VERSION = "6.6"
 local ICON = "rbxassetid://10734975692"
 local SPLASH_AVATAR = "rbxassetid://78631036205622"
 local SPLASH_AVATAR_THUMB = "rbxthumb://type=Asset&id=78631036205622&w=420&h=420"
@@ -9,6 +9,65 @@ local function preloadSplashAvatar()
     pcall(function()
         game:GetService("ContentProvider"):PreloadAsync({ SPLASH_AVATAR })
     end)
+end
+
+local DB_STORE = {}
+function DB_STORE.readSafe(key)
+    local ok, value = pcall(function()
+        return database.read(key)
+    end)
+    return ok, value
+end
+
+function DB_STORE.writeCopies(keys, value)
+    local written = {}
+    for _, key in ipairs(keys) do
+        local ok, result = pcall(function()
+            return database.write(key, value)
+        end)
+        if ok and result ~= false then
+            written[#written + 1] = key
+        end
+    end
+
+    pcall(function()
+        if type(database.flush) == "function" then database.flush() end
+    end)
+
+    local verified = 0
+    for _, key in ipairs(written) do
+        local ok, saved = DB_STORE.readSafe(key)
+        local matches = ok and saved ~= nil and saved == value
+        if ok and type(value) == "table" and type(saved) == "table" then
+            if value.compact ~= nil then
+                matches = saved.compact == value.compact
+            elseif value.animations ~= nil then
+                matches = saved.animations == value.animations
+                    and saved.speed == value.speed
+                    and saved.scale == value.scale
+                    and saved.watermarkVisible == value.watermarkVisible
+                if matches and type(value.accent) == "table" then
+                    matches = type(saved.accent) == "table"
+                        and saved.accent.r == value.accent.r
+                        and saved.accent.g == value.accent.g
+                        and saved.accent.b == value.accent.b
+                end
+            end
+        end
+        if ok and not matches and type(json) == "table" and type(json.stringify) == "function" then
+            local okA, expected = pcall(json.stringify, value)
+            if okA and type(expected) == "string" then
+                if type(saved) == "string" then
+                    matches = saved == expected
+                elseif type(saved) == "table" then
+                    local okB, actual = pcall(json.stringify, saved)
+                    matches = okB and actual == expected
+                end
+            end
+        end
+        if matches then verified = verified + 1 end
+    end
+    return verified
 end
 
 local faults = {}
@@ -51,83 +110,111 @@ local function irand(a, b)
     if b < a then b = a end
     return math.random(a, b)
 end
+local toast
+do
 local gidNotifyGui, gidNotifyStack, gidNotifyOrder
+local gidNotifyRows = {}
 gidNotifyOrder = 0
 
-local function toast(title, message, dur)
+local NOTIFY_FONT = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Medium, Enum.FontStyle.Normal)
+local NOTIFY_FONT_BOLD = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold, Enum.FontStyle.Normal)
+local NOTIFY_ENTER = TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+local NOTIFY_EXIT = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+local NOTIFY_MAX = 5
+
+local function ensureNotifyGui()
+    if gidNotifyGui and gidNotifyGui.Parent and gidNotifyStack and gidNotifyStack.Parent then
+        return gidNotifyGui, gidNotifyStack
+    end
+
+    local core = game:GetService("CoreGui")
+    gidNotifyGui = Instance.new("ScreenGui")
+    gidNotifyGui.Name = "GIDNotifications"
+    gidNotifyGui.IgnoreGuiInset = true
+    gidNotifyGui.ResetOnSpawn = false
+    gidNotifyGui.DisplayOrder = 1000002
+    gidNotifyGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gidNotifyGui.Parent = core
+
+    gidNotifyStack = Instance.new("Frame")
+    gidNotifyStack.Name = "Stack"
+    gidNotifyStack.AnchorPoint = Vector2.new(0.5, 0)
+    gidNotifyStack.Position = UDim2.new(0.5, 0, 0.5, 48)
+    gidNotifyStack.Size = UDim2.fromOffset(292, 0)
+    gidNotifyStack.AutomaticSize = Enum.AutomaticSize.Y
+    gidNotifyStack.BackgroundTransparency = 1
+    gidNotifyStack.Parent = gidNotifyGui
+
+    local layout = Instance.new("UIListLayout")
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Padding = UDim.new(0, 6)
+    layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    layout.Parent = gidNotifyStack
+
+    gidNotifyRows = {}
+    return gidNotifyGui, gidNotifyStack
+end
+
+local function removeNotifyRow(row)
+    for i = #gidNotifyRows, 1, -1 do
+        if gidNotifyRows[i] == row then
+            table.remove(gidNotifyRows, i)
+            break
+        end
+    end
+end
+
+local function notifyToast(title, message, dur)
     local ok, err = pcall(function()
         local TweenService = game:GetService("TweenService")
-        local core = game:GetService("CoreGui")
-        local notifyFont = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Medium, Enum.FontStyle.Normal)
-        local notifyFontBold = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold, Enum.FontStyle.Normal)
-
-        if not gidNotifyGui or not gidNotifyGui.Parent then
-            gidNotifyGui = Instance.new("ScreenGui")
-            gidNotifyGui.Name = "GIDNotifications"
-            gidNotifyGui.IgnoreGuiInset = true
-            gidNotifyGui.ResetOnSpawn = false
-            gidNotifyGui.DisplayOrder = 1000002
-            gidNotifyGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-            gidNotifyGui.Parent = core
-
-            gidNotifyStack = Instance.new("Frame")
-            gidNotifyStack.Name = "Stack"
-            gidNotifyStack.AnchorPoint = Vector2.new(0.5, 0)
-            gidNotifyStack.Position = UDim2.new(0.5, 0, 0.5, 48)
-            gidNotifyStack.Size = UDim2.fromOffset(356, 0)
-            gidNotifyStack.AutomaticSize = Enum.AutomaticSize.Y
-            gidNotifyStack.BackgroundTransparency = 1
-            gidNotifyStack.Parent = gidNotifyGui
-
-            local layout = Instance.new("UIListLayout")
-            layout.SortOrder = Enum.SortOrder.LayoutOrder
-            layout.Padding = UDim.new(0, 8)
-            layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-            layout.Parent = gidNotifyStack
-        end
-
+        local guiRef, stackRef = ensureNotifyGui()
         gidNotifyOrder = gidNotifyOrder + 1
-        local duration = math.max(0.8, tonumber(dur) or 1.5)
-        local guiRef, stackRef = gidNotifyGui, gidNotifyStack
+
+        local duration = math.max(0.8, tonumber(dur) or 1.6)
         local accent = Color3.fromRGB(157, 71, 79)
         local key = tostring(title or "GID"):upper()
         if key == "KILLED" then
-            accent = Color3.fromRGB(231, 183, 107)
+            accent = Color3.fromRGB(192, 154, 96)
         elseif key == "HIT" then
-            accent = Color3.fromRGB(117, 184, 224)
+            accent = Color3.fromRGB(155, 177, 166)
         elseif key == "CLOUD" then
-            accent = Color3.fromRGB(128, 145, 255)
-        end
-
-        local function safeText(value)
-            return tostring(value or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+            accent = Color3.fromRGB(169, 139, 151)
         end
 
         local row = Instance.new("Frame")
         row.Name = "Notice"
-        row.LayoutOrder = gidNotifyOrder
-        row.Size = UDim2.fromOffset(348, 70)
-        row.Position = UDim2.fromOffset(0, -8)
-        row.BackgroundColor3 = Color3.fromRGB(18, 20, 25)
+        row.LayoutOrder = -gidNotifyOrder
+        row.Size = UDim2.fromOffset(284, 48)
+        row.Position = UDim2.fromOffset(18, 0)
+        row.BackgroundColor3 = Color3.fromRGB(25, 24, 27)
         row.BackgroundTransparency = 1
         row.BorderSizePixel = 0
         row.ClipsDescendants = true
         row.Parent = stackRef
 
         local corner = Instance.new("UICorner")
-        corner.CornerRadius = UDim.new(0, 9)
+        corner.CornerRadius = UDim.new(0, 6)
         corner.Parent = row
 
+        local gradient = Instance.new("UIGradient")
+        gradient.Rotation = 0
+        gradient.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(48, 46, 49)),
+            ColorSequenceKeypoint.new(0.48, Color3.fromRGB(29, 28, 31)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(19, 19, 22)),
+        })
+        gradient.Parent = row
+
         local outline = Instance.new("UIStroke")
-        outline.Color = Color3.fromRGB(65, 48, 51)
+        outline.Color = Color3.fromRGB(83, 72, 75)
         outline.Thickness = 1
         outline.Transparency = 1
         outline.Parent = row
 
         local accentBar = Instance.new("Frame")
         accentBar.Name = "Accent"
-        accentBar.Position = UDim2.fromOffset(0, 10)
-        accentBar.Size = UDim2.new(0, 3, 1, -20)
+        accentBar.Position = UDim2.fromOffset(0, 7)
+        accentBar.Size = UDim2.new(0, 3, 1, -14)
         accentBar.BackgroundColor3 = accent
         accentBar.BackgroundTransparency = 1
         accentBar.BorderSizePixel = 0
@@ -136,26 +223,35 @@ local function toast(title, message, dur)
         accentCorner.CornerRadius = UDim.new(1, 0)
         accentCorner.Parent = accentBar
 
-        local mark = Instance.new("Frame")
-        mark.Name = "Mark"
-        mark.Size = UDim2.fromOffset(5, 5)
-        mark.Position = UDim2.fromOffset(9, 15)
-        mark.BackgroundColor3 = accent
-        mark.BackgroundTransparency = 1
-        mark.BorderSizePixel = 0
-        mark.Parent = row
-        local markCorner = Instance.new("UICorner")
-        markCorner.CornerRadius = UDim.new(1, 0)
-        markCorner.Parent = mark
+        local iconBack = Instance.new("Frame")
+        iconBack.Size = UDim2.fromOffset(24, 24)
+        iconBack.Position = UDim2.fromOffset(10, 10)
+        iconBack.BackgroundColor3 = accent:Lerp(Color3.fromRGB(25, 24, 27), 0.72)
+        iconBack.BackgroundTransparency = 1
+        iconBack.BorderSizePixel = 0
+        iconBack.Parent = row
+        local iconCorner = Instance.new("UICorner")
+        iconCorner.CornerRadius = UDim.new(1, 0)
+        iconCorner.Parent = iconBack
+
+        local iconText = Instance.new("TextLabel")
+        iconText.BackgroundTransparency = 1
+        iconText.Size = UDim2.fromScale(1, 1)
+        iconText.FontFace = NOTIFY_FONT_BOLD
+        iconText.Text = "!"
+        iconText.TextSize = 14
+        iconText.TextColor3 = accent
+        iconText.TextTransparency = 1
+        iconText.Parent = iconBack
 
         local titleLabel = Instance.new("TextLabel")
         titleLabel.Name = "Title"
         titleLabel.BackgroundTransparency = 1
-        titleLabel.Position = UDim2.fromOffset(16, 10)
-        titleLabel.Size = UDim2.new(1, -32, 0, 17)
-        titleLabel.FontFace = notifyFontBold
-        titleLabel.Text = safeText(title or "GID")
-        titleLabel.TextSize = 11
+        titleLabel.Position = UDim2.fromOffset(43, 6)
+        titleLabel.Size = UDim2.new(1, -54, 0, 15)
+        titleLabel.FontFace = NOTIFY_FONT_BOLD
+        titleLabel.Text = tostring(title or "GID")
+        titleLabel.TextSize = 10
         titleLabel.TextColor3 = accent
         titleLabel.TextXAlignment = Enum.TextXAlignment.Left
         titleLabel.TextYAlignment = Enum.TextYAlignment.Center
@@ -166,30 +262,27 @@ local function toast(title, message, dur)
         local bodyLabel = Instance.new("TextLabel")
         bodyLabel.Name = "Message"
         bodyLabel.BackgroundTransparency = 1
-        bodyLabel.Position = UDim2.fromOffset(16, 30)
-        bodyLabel.Size = UDim2.new(1, -32, 0, 27)
-        bodyLabel.FontFace = notifyFont
-        bodyLabel.Text = safeText(message or "")
-        bodyLabel.TextSize = 11
-        bodyLabel.TextColor3 = Color3.fromRGB(190, 191, 199)
+        bodyLabel.Position = UDim2.fromOffset(43, 21)
+        bodyLabel.Size = UDim2.new(1, -54, 0, 17)
+        bodyLabel.FontFace = NOTIFY_FONT
+        bodyLabel.Text = tostring(message or "")
+        bodyLabel.TextSize = 9
+        bodyLabel.TextColor3 = Color3.fromRGB(202, 199, 201)
         bodyLabel.TextXAlignment = Enum.TextXAlignment.Left
-        bodyLabel.TextYAlignment = Enum.TextYAlignment.Top
-        bodyLabel.TextWrapped = true
+        bodyLabel.TextYAlignment = Enum.TextYAlignment.Center
         bodyLabel.TextTruncate = Enum.TextTruncate.AtEnd
         bodyLabel.TextTransparency = 1
         bodyLabel.Parent = row
 
         local progressBack = Instance.new("Frame")
-        progressBack.Name = "ProgressBack"
-        progressBack.Position = UDim2.new(0, 12, 1, -4)
-        progressBack.Size = UDim2.new(1, -24, 0, 2)
-        progressBack.BackgroundColor3 = Color3.fromRGB(42, 42, 49)
+        progressBack.Position = UDim2.new(0, 9, 1, -3)
+        progressBack.Size = UDim2.new(1, -18, 0, 2)
+        progressBack.BackgroundColor3 = Color3.fromRGB(54, 50, 53)
         progressBack.BackgroundTransparency = 1
         progressBack.BorderSizePixel = 0
         progressBack.Parent = row
 
         local progress = Instance.new("Frame")
-        progress.Name = "Progress"
         progress.Size = UDim2.fromScale(1, 1)
         progress.BackgroundColor3 = accent
         progress.BackgroundTransparency = 1
@@ -197,56 +290,64 @@ local function toast(title, message, dur)
         progress.Parent = progressBack
 
         local progressGradient = Instance.new("UIGradient")
-        progressGradient.Color = ColorSequence.new(accent, Color3.fromRGB(194, 119, 125))
+        progressGradient.Color = ColorSequence.new(accent:Lerp(Color3.new(1, 1, 1), 0.22), accent)
         progressGradient.Parent = progress
 
-        local enterInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-        TweenService:Create(row, enterInfo, {
+        table.insert(gidNotifyRows, 1, row)
+        while #gidNotifyRows > NOTIFY_MAX do
+            local oldest = table.remove(gidNotifyRows)
+            if oldest and oldest.Parent then oldest:Destroy() end
+        end
+
+        TweenService:Create(row, NOTIFY_ENTER, {
             Position = UDim2.fromOffset(0, 0),
             BackgroundTransparency = 0.04,
         }):Play()
-        TweenService:Create(outline, enterInfo, { Transparency = 0.28 }):Play()
-        TweenService:Create(accentBar, enterInfo, { BackgroundTransparency = 0 }):Play()
-        TweenService:Create(mark, enterInfo, { BackgroundTransparency = 0 }):Play()
-        TweenService:Create(titleLabel, enterInfo, { TextTransparency = 0 }):Play()
-        TweenService:Create(bodyLabel, enterInfo, { TextTransparency = 0 }):Play()
-        TweenService:Create(progressBack, enterInfo, { BackgroundTransparency = 0 }):Play()
-        TweenService:Create(progress, enterInfo, { BackgroundTransparency = 0 }):Play()
+        TweenService:Create(outline, NOTIFY_ENTER, { Transparency = 0.32 }):Play()
+        TweenService:Create(iconBack, NOTIFY_ENTER, { BackgroundTransparency = 0 }):Play()
+        TweenService:Create(iconText, NOTIFY_ENTER, { TextTransparency = 0 }):Play()
+        TweenService:Create(titleLabel, NOTIFY_ENTER, { TextTransparency = 0 }):Play()
+        TweenService:Create(bodyLabel, NOTIFY_ENTER, { TextTransparency = 0 }):Play()
+        TweenService:Create(progressBack, NOTIFY_ENTER, { BackgroundTransparency = 0 }):Play()
+        TweenService:Create(progress, NOTIFY_ENTER, { BackgroundTransparency = 0 }):Play()
 
-        TweenService:Create(progress, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
+        local progressTween = TweenService:Create(progress, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
             Size = UDim2.new(0, 0, 1, 0),
-        }):Play()
+        })
+        progressTween:Play()
 
         task.delay(duration, function()
-            if not row or not row.Parent then return end
-            local fade = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-            local tweens = {
-                TweenService:Create(row, fade, {
-                    Position = UDim2.fromOffset(0, -8),
+            if not row.Parent then removeNotifyRow(row); return end
+            local fadeTweens = {
+                TweenService:Create(row, NOTIFY_EXIT, {
+                    Position = UDim2.fromOffset(12, 0),
                     BackgroundTransparency = 1,
                 }),
-                TweenService:Create(outline, fade, { Transparency = 1 }),
-                TweenService:Create(accentBar, fade, { BackgroundTransparency = 1 }),
-                TweenService:Create(mark, fade, { BackgroundTransparency = 1 }),
-                TweenService:Create(titleLabel, fade, { TextTransparency = 1 }),
-                TweenService:Create(bodyLabel, fade, { TextTransparency = 1 }),
-                TweenService:Create(progressBack, fade, { BackgroundTransparency = 1 }),
-                TweenService:Create(progress, fade, { BackgroundTransparency = 1 }),
+                TweenService:Create(outline, NOTIFY_EXIT, { Transparency = 1 }),
+                TweenService:Create(titleLabel, NOTIFY_EXIT, { TextTransparency = 1 }),
+                TweenService:Create(bodyLabel, NOTIFY_EXIT, { TextTransparency = 1 }),
+                TweenService:Create(iconText, NOTIFY_EXIT, { TextTransparency = 1 }),
             }
-            for _, tween in ipairs(tweens) do tween:Play() end
-            tweens[1].Completed:Wait()
-            if row then row:Destroy() end
-            if gidNotifyGui == guiRef and gidNotifyStack == stackRef
-                and stackRef and stackRef.Parent and #stackRef:GetChildren() <= 1 then
-                guiRef:Destroy()
-                gidNotifyGui, gidNotifyStack = nil, nil
-            end
+            for i = 1, #fadeTweens do fadeTweens[i]:Play() end
+            fadeTweens[1].Completed:Wait()
+            if row.Parent then row:Destroy() end
+            removeNotifyRow(row)
+
+            task.delay(0.05, function()
+                if gidNotifyGui == guiRef and gidNotifyStack == stackRef and #gidNotifyRows == 0 then
+                    if guiRef.Parent then guiRef:Destroy() end
+                    gidNotifyGui, gidNotifyStack = nil, nil
+                    gidNotifyRows = {}
+                end
+            end)
         end)
     end)
     if not ok then
         pcall(notify, title, message, dur or 1.5, false)
         fault("notify", err)
     end
+end
+toast = notifyToast
 end
 
 local Players = game:GetService("Players")
@@ -471,22 +572,62 @@ local Theme = {
 	ToggleOff = Color3.fromRGB(46, 46, 54),
 }
 
-local UI_SETTINGS = { animations = true, speed = 100, scale = 100 }
+local IS_DESKTOP = UserInputService.KeyboardEnabled == true and UserInputService.MouseEnabled == true
+local IS_TOUCH_DEVICE = UserInputService.TouchEnabled == true and not IS_DESKTOP
+local ToggleMenu
+local UI_SETTINGS = {
+    animations = true,
+    speed = 100,
+    scale = 100,
+    watermarkVisible = true,
+    accent = { r = 157, g = 71, b = 79 },
+}
 do
-    local ok, saved = pcall(database.read, "gid_ui_settings")
-    if ok and type(saved) == "table" then
+    local saved
+    local function hasUIValues(value)
+        return type(value) == "table" and (
+            type(value.animations) == "boolean"
+            or type(value.speed) == "number"
+            or type(value.scale) == "number"
+            or type(value.watermarkVisible) == "boolean"
+            or type(value.accent) == "table"
+        )
+    end
+    for _, key in ipairs({ "gid_ui_settings", "gid_ui_settings_backup", "gid_ui_settings_backup2" }) do
+        local ok, value = DB_STORE.readSafe(key)
+        if ok and hasUIValues(value) then saved = value; break end
+    end
+    if type(saved) == "table" then
         if type(saved.animations) == "boolean" then UI_SETTINGS.animations = saved.animations end
         if type(saved.speed) == "number" then UI_SETTINGS.speed = math.clamp(saved.speed, 40, 200) end
         if type(saved.scale) == "number" then UI_SETTINGS.scale = math.clamp(saved.scale, 60, 110) end
+        if type(saved.watermarkVisible) == "boolean" then UI_SETTINGS.watermarkVisible = saved.watermarkVisible end
+        if type(saved.accent) == "table" then
+            local r, g, b = tonumber(saved.accent.r), tonumber(saved.accent.g), tonumber(saved.accent.b)
+            if r and g and b and r >= 0 and r <= 255 and g >= 0 and g <= 255 and b >= 0 and b <= 255 then
+                UI_SETTINGS.accent = { r = math.floor(r + 0.5), g = math.floor(g + 0.5), b = math.floor(b + 0.5) }
+                Theme.Accent = Color3.fromRGB(UI_SETTINGS.accent.r, UI_SETTINGS.accent.g, UI_SETTINGS.accent.b)
+                Theme.AccentSoft = Theme.Accent:Lerp(Color3.new(1, 1, 1), 0.28)
+            end
+        end
     end
 end
 local function saveUISettings()
-    pcall(database.write, "gid_ui_settings", {
+    local accent = {
+        r = math.floor(Theme.Accent.R * 255 + 0.5),
+        g = math.floor(Theme.Accent.G * 255 + 0.5),
+        b = math.floor(Theme.Accent.B * 255 + 0.5),
+    }
+    UI_SETTINGS.accent = accent
+    local stored = {
         animations = UI_SETTINGS.animations,
         speed = UI_SETTINGS.speed,
         scale = UI_SETTINGS.scale,
-    })
-    pcall(database.flush)
+        watermarkVisible = UI_SETTINGS.watermarkVisible,
+        accent = accent,
+    }
+    local verified = DB_STORE.writeCopies({ "gid_ui_settings", "gid_ui_settings_backup", "gid_ui_settings_backup2" }, stored)
+    if verified == 0 then fault("database.ui_settings", "could not verify UI settings write") end
 end
 local TweenFast = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local TweenSmooth = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
@@ -607,6 +748,9 @@ ScreenGui.Parent = PlayerGui
 local function GetBaseScale()
 	local vs = ScreenGui.AbsoluteSize
 	if vs.X <= 0 or vs.Y <= 0 then return 1 end
+    if IS_TOUCH_DEVICE then
+        return math.clamp((UI_SETTINGS.scale or 100) / 100, 0.84, 1.0)
+    end
 	return math.clamp(math.min((vs.X - 24) / 664, (vs.Y - 24) / 424) * ((UI_SETTINGS.scale or 100) / 100), 0.5, 1.15)
 end
 
@@ -713,28 +857,42 @@ AddWmSegment(Icons.GitBranch, Theme.Accent, "BEST")
 AddWmSegment(Icons.Monitor, Theme.TextPrimary, "External")
 
 do
-	local dragging, dragInput, dragStart, startPos
-	Watermark.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-			dragStart = input.Position
-			startPos = Watermark.Position
-			input.Changed:Connect(function()
-				if input.UserInputState == Enum.UserInputState.End then dragging = false end
-			end)
-		end
-	end)
-	Watermark.InputChanged:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-			dragInput = input
-		end
-	end)
-	UserInputService.InputChanged:Connect(function(input)
-		if input == dragInput and dragging then
-			local delta = input.Position - dragStart
-			Watermark.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-		end
-	end)
+    local dragging, dragInput, dragStart, startPos
+    local touchPress, touchMoved = false, false
+    Watermark.Active = true
+    Watermark.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = Watermark.Position
+            touchPress = input.UserInputType == Enum.UserInputType.Touch
+            touchMoved = false
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    local wasTap = touchPress and not touchMoved
+                    dragging = false
+                    touchPress = false
+                    if IS_TOUCH_DEVICE and wasTap and ToggleMenu then
+                        ToggleMenu()
+                    end
+                end
+            end)
+        end
+    end)
+    Watermark.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            if math.abs(delta.X) > 8 or math.abs(delta.Y) > 8 then touchMoved = true end
+            if not IS_TOUCH_DEVICE or touchMoved then
+                Watermark.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+            end
+        end
+    end)
 end
 
 -- ==========================================
@@ -1065,7 +1223,7 @@ end)
 -- ==========================================
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
-MainFrame.Size = UDim2.fromOffset(664, 424)
+MainFrame.Size = IS_TOUCH_DEVICE and UDim2.new(1, -16, 1, -80) or UDim2.fromOffset(664, 424)
 MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
 MainFrame.Position = UDim2.fromScale(0.5, 0.5)
 MainFrame.BackgroundColor3 = Theme.Background
@@ -1082,6 +1240,9 @@ Tween(MainScale, TweenSmooth, { Scale = GetBaseScale() })
 ScreenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 	local s = GetBaseScale()
 	WatermarkScale.Scale = s
+	if IS_TOUCH_DEVICE then
+		MainFrame.Size = UDim2.new(1, -16, 1, -80)
+	end
 	if MainFrame.Visible then
 		MainScale.Scale = s
 	end
@@ -1146,6 +1307,7 @@ LogoLabel.FontFace = Fonts.Bold
 LogoLabel.TextSize = 17
 LogoLabel.TextColor3 = Theme.Accent
 LogoLabel.Parent = TopBar
+LogoLabel.Visible = not IS_TOUCH_DEVICE
 
 local TitleLabel = Instance.new("TextLabel")
 TitleLabel.Size = UDim2.fromOffset(132, 22)
@@ -1157,8 +1319,8 @@ TitleLabel.TextSize = 13
 TitleLabel.TextColor3 = Theme.TextPrimary
 TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 TitleLabel.Parent = TopBar
+TitleLabel.Visible = not IS_TOUCH_DEVICE
 
-local ToggleMenu
 local function SetCursorUnlocked(unlocked)
     pcall(function()
         if unlocked then
@@ -1169,24 +1331,56 @@ local function SetCursorUnlocked(unlocked)
     end)
 end
 
-local CloseMenuButton = Instance.new("TextButton")
-CloseMenuButton.Size = UDim2.fromOffset(28, 26)
-CloseMenuButton.Position = UDim2.new(1, -36, 0.5, -13)
-CloseMenuButton.BackgroundColor3 = Theme.Element
-CloseMenuButton.Text = "×"
-CloseMenuButton.FontFace = Fonts.Bold
-CloseMenuButton.TextSize = 18
-CloseMenuButton.TextColor3 = Theme.TextSecondary
-CloseMenuButton.AutoButtonColor = false
-CloseMenuButton.Parent = TopBar
-AddCorner(CloseMenuButton, 6)
-CloseMenuButton.MouseButton1Click:Connect(function()
-    if ToggleMenu then ToggleMenu(false) end
-end)
+Watermark.Visible = IS_TOUCH_DEVICE or UI_SETTINGS.watermarkVisible
+
+local accentSaveToken = 0
+local function applyAccentColor(newColor, persist)
+    if typeof(newColor) ~= "Color3" then return end
+    local oldAccent, oldSoft = Theme.Accent, Theme.AccentSoft
+    Theme.Accent = newColor
+    Theme.AccentSoft = newColor:Lerp(Color3.new(1, 1, 1), 0.28)
+    for _, object in ipairs(ScreenGui:GetDescendants()) do
+        if object:IsA("GuiObject") then
+            pcall(function()
+                if object.BackgroundColor3 == oldAccent then object.BackgroundColor3 = Theme.Accent end
+            end)
+        end
+        if object:IsA("TextLabel") or object:IsA("TextButton") then
+            if object.TextColor3 == oldAccent then object.TextColor3 = Theme.Accent end
+        elseif object:IsA("ImageLabel") or object:IsA("ImageButton") then
+            if object.ImageColor3 == oldAccent then object.ImageColor3 = Theme.Accent end
+        elseif object:IsA("UIStroke") then
+            if object.Color == oldAccent then object.Color = Theme.Accent end
+        elseif object:IsA("UIGradient") then
+            local oldPoints = object.Color.Keypoints
+            local newPoints = {}
+            local changed = false
+            for i, point in ipairs(oldPoints) do
+                local color = point.Value
+                if color == oldAccent then color = Theme.Accent; changed = true
+                elseif color == oldSoft then color = Theme.AccentSoft; changed = true end
+                newPoints[i] = ColorSequenceKeypoint.new(point.Time, color)
+            end
+            if changed then object.Color = ColorSequence.new(newPoints) end
+        end
+    end
+    UI_SETTINGS.accent = {
+        r = math.floor(newColor.R * 255 + 0.5),
+        g = math.floor(newColor.G * 255 + 0.5),
+        b = math.floor(newColor.B * 255 + 0.5),
+    }
+    if persist then
+        accentSaveToken = accentSaveToken + 1
+        local token = accentSaveToken
+        task.delay(0.45, function()
+            if token == accentSaveToken and ScreenGui and ScreenGui.Parent then saveUISettings() end
+        end)
+    end
+end
 
 local SubTabBar = Instance.new("Frame")
-SubTabBar.Size = UDim2.new(1, -250, 1, 0)
-SubTabBar.Position = UDim2.new(0, 190, 0, 0)
+SubTabBar.Size = IS_TOUCH_DEVICE and UDim2.new(1, -12, 1, 0) or UDim2.new(1, -200, 1, 0)
+SubTabBar.Position = IS_TOUCH_DEVICE and UDim2.new(0, 6, 0, 0) or UDim2.new(0, 190, 0, 0)
 SubTabBar.BackgroundTransparency = 1
 SubTabBar.Parent = TopBar
 SubTabBar.Visible = false
@@ -1234,7 +1428,7 @@ local BottomLayout = Instance.new("UIListLayout")
 BottomLayout.FillDirection = Enum.FillDirection.Horizontal
 BottomLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 BottomLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-BottomLayout.Padding = UDim.new(0, 8)
+BottomLayout.Padding = UDim.new(0, IS_TOUCH_DEVICE and 2 or 8)
 BottomLayout.Parent = BottomButtonsHolder
 
 local ContentHolder = Instance.new("Frame")
@@ -1257,8 +1451,13 @@ local function CreateTwoColumnPage(name)
 
 	local function makeColumn(posX)
 		local scroll = Instance.new("ScrollingFrame")
-		scroll.Size = UDim2.new(0.5, -6, 1, 0)
-		scroll.Position = UDim2.new(posX, posX == 0 and 0 or 6, 0, 0)
+        if IS_TOUCH_DEVICE then
+            scroll.Size = UDim2.new(1, 0, 0.5, -5)
+            scroll.Position = UDim2.new(0, 0, posX == 0 and 0 or 0.5, posX == 0 and 0 or 5)
+        else
+            scroll.Size = UDim2.new(0.5, -6, 1, 0)
+            scroll.Position = UDim2.new(posX, posX == 0 and 0 or 6, 0, 0)
+        end
 		scroll.BackgroundTransparency = 1
 		scroll.BorderSizePixel = 0
 		scroll.ScrollBarThickness = 2
@@ -1747,7 +1946,7 @@ local function AddTextbox(card, text, placeholder, defaultValue)
 	local value = box.Text
 	box.FocusLost:Connect(function() value = box.Text end)
 	return {
-		get = function() return value end,
+		get = function() value = box.Text; return box.Text end,
 		set = function(_, v, silent) value = tostring(v or ""); box.Text = value end,
 	}
 end
@@ -1906,9 +2105,11 @@ local SUBTAB_MAP = {
         ["Clantag / Chat"] = "Chat",
         ["Sounds"] = "Sounds",
     },
-    Settings = {
+    Configs = {
         ["Local Configs"] = "Local",
         ["Cloud Configs"] = "Cloud",
+    },
+    Settings = {
         ["Interface"] = "Interface",
         ["Diagnostics"] = "Diagnostics",
     },
@@ -1962,6 +2163,7 @@ local TabIcons = {
     AntiAim = Icons.Eye,
     Resolver = Icons.Settings,
     Misc = Icons.Briefcase,
+    Configs = Icons.File,
     Settings = Icons.Settings,
     Sub = {
         Aimbot = Icons.Crosshair,
@@ -2012,7 +2214,7 @@ function menu.new_tab(title, icon)
     allPages[cleanName] = entry
 
     local button = Instance.new("TextButton")
-    button.Size = UDim2.fromOffset(104, 30)
+    button.Size = UDim2.fromOffset(IS_TOUCH_DEVICE and 54 or 92, 30)
     button.BackgroundColor3 = Theme.Element
     button.BackgroundTransparency = 1
     button.Text = ""
@@ -2020,15 +2222,16 @@ function menu.new_tab(title, icon)
     button.Parent = BottomButtonsHolder
     AddCorner(button, 7)
 
-    local iconImage = CreateIcon(button, TabIcons[cleanName] or icon or Icons.Settings, 14, Theme.TextSecondary)
-    iconImage.Position = UDim2.new(0, 13, 0.5, -7)
+    local iconImage = CreateIcon(button, TabIcons[cleanName] or icon or Icons.Settings, IS_TOUCH_DEVICE and 12 or 14, Theme.TextSecondary)
+    iconImage.Position = UDim2.new(0, IS_TOUCH_DEVICE and 5 or 10, 0.5, -7)
     local label = Instance.new("TextLabel")
-    label.Size = UDim2.new(1, -30, 1, 0)
-    label.Position = UDim2.fromOffset(30, 0)
+    label.Size = UDim2.new(1, IS_TOUCH_DEVICE and -20 or -26, 1, 0)
+    label.Position = UDim2.fromOffset(IS_TOUCH_DEVICE and 20 or 26, 0)
     label.BackgroundTransparency = 1
-    label.Text = displayName
+    local mobileTabNames = { Aimbot = "AIM", AntiAim = "AA", Resolver = "RES", Misc = "MISC", Configs = "CFG", Settings = "SET" }
+    label.Text = IS_TOUCH_DEVICE and (mobileTabNames[cleanName] or displayName) or displayName
     label.FontFace = Fonts.Bold
-    label.TextSize = 11
+    label.TextSize = IS_TOUCH_DEVICE and 8 or 11
     label.TextColor3 = Theme.TextSecondary
     label.TextXAlignment = Enum.TextXAlignment.Left
     label.Parent = button
@@ -2048,6 +2251,7 @@ function menu.new_tab(title, icon)
     button.MouseButton1Click:Connect(function() SetMenuPage(cleanName) end)
 
     return {
+        _entry = entry,
         new_section = function(_, sectionTitle, side)
             local category = (SUBTAB_MAP[cleanName] and SUBTAB_MAP[cleanName][sectionTitle]) or "General"
             local record = entry.pages[category]
@@ -2060,7 +2264,7 @@ function menu.new_tab(title, icon)
 
                 local subButton = Instance.new("TextButton")
                 subButton.Name = category .. "Button"
-                subButton.Size = UDim2.fromOffset(28, 26)
+                subButton.Size = UDim2.fromOffset(IS_TOUCH_DEVICE and 24 or 28, 26)
                 subButton.BackgroundColor3 = Theme.Element
                 subButton.BackgroundTransparency = 1
                 subButton.ZIndex = 22
@@ -2075,7 +2279,7 @@ function menu.new_tab(title, icon)
                 subIcon.Position = UDim2.new(0, 7.5, 0.5, -6.5)
 
                 local subLabel = Instance.new("TextLabel")
-                subLabel.Size = UDim2.new(0, 74, 1, 0)
+                subLabel.Size = UDim2.new(0, IS_TOUCH_DEVICE and 58 or 74, 1, 0)
                 subLabel.Position = UDim2.fromOffset(25, 0)
                 subLabel.BackgroundTransparency = 1
                 subLabel.Text = string.upper(category)
@@ -2103,7 +2307,8 @@ function menu.new_tab(title, icon)
                     icon = subIcon,
                     label = subLabel,
                     accent = subAccent,
-                    activeWidth = math.clamp(34 + math.ceil(#category * 6.2), 58, 88),
+                    activeWidth = IS_TOUCH_DEVICE and math.clamp(28 + math.ceil(#category * 4.8), 46, 68)
+                        or math.clamp(34 + math.ceil(#category * 6.2), 58, 88),
                 }
                 subButton.MouseButton1Click:Connect(function()
                     SetSubPage(entry, category)
@@ -2117,10 +2322,17 @@ function menu.new_tab(title, icon)
             if record.sides.Left and record.sides.Right then
                 record.left.Visible = true
                 record.right.Visible = true
-                record.left.Position = UDim2.new(0, 0, 0, 0)
-                record.left.Size = UDim2.new(0.5, -6, 1, 0)
-                record.right.Position = UDim2.new(0.5, 6, 0, 0)
-                record.right.Size = UDim2.new(0.5, -6, 1, 0)
+                if IS_TOUCH_DEVICE then
+                    record.left.Position = UDim2.new(0, 0, 0, 0)
+                    record.left.Size = UDim2.new(1, 0, 0.5, -5)
+                    record.right.Position = UDim2.new(0, 0, 0.5, 5)
+                    record.right.Size = UDim2.new(1, 0, 0.5, -5)
+                else
+                    record.left.Position = UDim2.new(0, 0, 0, 0)
+                    record.left.Size = UDim2.new(0.5, -6, 1, 0)
+                    record.right.Position = UDim2.new(0.5, 6, 0, 0)
+                    record.right.Size = UDim2.new(0.5, -6, 1, 0)
+                end
             elseif record.sides.Right then
                 record.left.Visible = false
                 record.right.Visible = true
@@ -2161,6 +2373,11 @@ function menu.new_tab(title, icon)
                 end,
                 new_label = function(_, text)
                     return AddLabel(card, text)
+                end,
+                new_color = function(_, text, defaultColor, callback)
+                    return AddColorRow(card, text, { defaultColor or Theme.Accent }, function(color)
+                        if callback then callback(color) end
+                    end)
                 end,
             }
         end,
@@ -2228,6 +2445,18 @@ GIDUI.SetScale = function(value)
     MainScale.Scale = scale
     saveUISettings()
 end
+GIDUI.SetWatermarkVisible = function(value)
+    if not IS_DESKTOP then return end
+    UI_SETTINGS.watermarkVisible = value == true
+    Watermark.Visible = UI_SETTINGS.watermarkVisible
+    saveUISettings()
+end
+GIDUI.SetAccent = function(color)
+    if not IS_DESKTOP then return end
+    applyAccentColor(color, true)
+end
+GIDUI.IsDesktop = IS_DESKTOP
+GIDUI.Theme = Theme
 end
 
 local function getPingMs()
@@ -2602,9 +2831,10 @@ local sTag = tMisc:new_section("Clantag / Chat", "Left")
 local sSnd = tMisc:new_section("Sounds", "Right")
 
 local SettingsUI = {}
+SettingsUI.configTab = GIDUI.menu.new_tab("gid | Configs", ICON)
+SettingsUI.localSection = SettingsUI.configTab:new_section("Local Configs", "Left")
+SettingsUI.cloud = SettingsUI.configTab:new_section("Cloud Configs", "Right")
 SettingsUI.tab = GIDUI.menu.new_tab("gid | Settings", ICON)
-SettingsUI.localSection = SettingsUI.tab:new_section("Local Configs", "Left")
-SettingsUI.cloud = SettingsUI.tab:new_section("Cloud Configs", "Right")
 SettingsUI.interface = SettingsUI.tab:new_section("Interface", "Left")
 SettingsUI.debug = SettingsUI.tab:new_section("Diagnostics", "Right")
 
@@ -3414,7 +3644,41 @@ local function onTick()
     trackBind("tp", K("k_tp"), "Flush / teleport")
 end
 
-events.on_tick(function() local ok, err = pcall(onTick); if not ok then fault("tick", err) end end)
+AIM_DIAG.perf = {
+    startedAt = os.clock(),
+    totalMs = 0,
+    samples = 0,
+    lastMs = 0,
+    maxMs = 0,
+    avgMs = 0,
+    label = nil,
+}
+
+events.on_tick(function()
+    local started = os.clock()
+    local ok, err = pcall(onTick)
+    local elapsed = (os.clock() - started) * 1000
+    AIM_DIAG.perf.lastMs = elapsed
+    AIM_DIAG.perf.totalMs = AIM_DIAG.perf.totalMs + elapsed
+    AIM_DIAG.perf.samples = AIM_DIAG.perf.samples + 1
+    if elapsed > AIM_DIAG.perf.maxMs then AIM_DIAG.perf.maxMs = elapsed end
+
+    local now = os.clock()
+    if now - AIM_DIAG.perf.startedAt >= 1 then
+        AIM_DIAG.perf.avgMs = AIM_DIAG.perf.samples > 0 and AIM_DIAG.perf.totalMs / AIM_DIAG.perf.samples or 0
+        if AIM_DIAG.perf.label then
+            AIM_DIAG.perf.label.Text = string.format(
+                "Script tick: avg %.2f ms  |  peak %.2f ms  |  last %.2f ms  |  players %d",
+                AIM_DIAG.perf.avgMs, AIM_DIAG.perf.maxMs, AIM_DIAG.perf.lastMs, S.enemN or 0
+            )
+        end
+        AIM_DIAG.perf.startedAt = now
+        AIM_DIAG.perf.totalMs = 0
+        AIM_DIAG.perf.samples = 0
+        PERF_DIAG.maxMs = 0
+    end
+    if not ok then fault("tick", err) end
+end)
 
 local function parseMissKind(e)
     local code = e.code or e.miss_code or e.type_id or e.reason_id
@@ -3591,8 +3855,13 @@ local cfgShare = SettingsUI.localSection:new_textbox("Share code", "Paste compac
 SettingsUI.nameBox = SettingsUI.cloud:new_textbox("Config name", "Give your config a name", "My config")
 SettingsUI.codeBox = SettingsUI.cloud:new_textbox("Config code", "Paste or publish a code", "")
 do
-    local ok, savedCode = pcall(database.read, "gid_cloud_last_code")
-    if ok and type(savedCode) == "string" then
+    local savedCode
+    for _, key in ipairs({ "gid_cloud_last_code", "gid_cloud_last_code_backup", "gid_cloud_last_code_backup2" }) do
+        local ok, value = DB_STORE.readSafe(key)
+        if ok and type(value) == "string" and value ~= "" then savedCode = value; break end
+    end
+    if savedCode then
+        SettingsUI.lastCode = savedCode
         pcall(SettingsUI.codeBox.set, SettingsUI.codeBox, savedCode, true)
     end
 end
@@ -3607,6 +3876,17 @@ end)
 SettingsUI.interface:new_slider("Menu scale", 70, 110, GIDUI.UI_SETTINGS.scale, 0, "%", function(value)
     GIDUI.SetScale(value)
 end)
+if GIDUI.IsDesktop then
+    SettingsUI.interface:new_label("DESKTOP OPTIONS")
+    SettingsUI.interface:new_toggle("Show watermark", GIDUI.UI_SETTINGS.watermarkVisible, function(value)
+        GIDUI.SetWatermarkVisible(value)
+    end)
+    SettingsUI.interface:new_color("Custom accent", GIDUI.Theme.Accent, function(color)
+        GIDUI.SetAccent(color)
+    end)
+else
+    SettingsUI.interface:new_label("Watermark tap toggles the menu on touch devices.")
+end
 SettingsUI.interface:new_button("Center menu and watermark", function()
     GIDUI.MainFrame.Position = UDim2.fromScale(0.5, 0.5)
     local watermark = GIDUI.ScreenGui:FindFirstChild("Watermark")
@@ -3802,46 +4082,84 @@ local function parseAnyCfg(raw)
     return payload.settings or payload
 end
 
-local function saveCfg()
+SettingsUI.configStorageKeys = {
+    DB_KEY,
+    "gid_cfg_v34_backup",
+    "gid_cfg_v34_backup2",
+    "gid_cfg_last_good",
+}
+SettingsUI.lastPersistedConfigCode = nil
+SettingsUI.lastPersistenceAt = 0
+
+SettingsUI.saveCfg = function(silent)
     local code = compactCfg(collectCfg())
-    local ok = pcall(database.write, DB_KEY, { compact = code })
-    if ok then pcall(database.flush) end
-    toast("gid.lua", ok and ("Saved compact config (" .. #code .. " chars)") or "Save failed", 1.5)
+    local snapshot = {
+        compact = code,
+        version = VERSION,
+        saved_at = os.time(),
+    }
+    local verified = DB_STORE.writeCopies(SettingsUI.configStorageKeys, snapshot)
+    if verified > 0 then
+        SettingsUI.lastPersistedConfigCode = code
+        SettingsUI.lastPersistenceAt = os.clock()
+        if not silent then
+            toast("gid.lua", "Saved config · " .. tostring(verified) .. " local copies", 1.6)
+        end
+        return true
+    end
+    if not silent then toast("gid.lua", "Save failed: database did not confirm the write", 2.0) end
+    return false
 end
 
-local function loadCfg(silent)
-    local ok, data = pcall(database.read, DB_KEY)
-    if not ok or data == nil then ok, data = pcall(database.read, "gid_cfg_v3") end
-    if not ok or data == nil then
-        if not silent then toast("gid.lua", "No saved config", 1.5) end
-        return
-    end
-    if type(data) == "string" then
-        local parsed, result = parseAnyCfg(data)
-        if not parsed then
-            if not silent then toast("gid.lua", "Saved config is invalid: " .. tostring(result), 1.5) end
-            return
+SettingsUI.readSavedConfig = function()
+    local function hasCompatibleSettings(candidate)
+        if type(candidate) ~= "table" then return false end
+        for key in pairs(candidate) do
+            if cfg[key] ~= nil then return true end
         end
-        local n = applyCfg(parsed)
-        if not silent then toast("gid.lua", "Loaded " .. tostring(n) .. " settings", 1.5) end
-        return
+        return false
     end
-    if type(data) == "table" then
-        if type(data.compact) == "string" then
-            local parsed, result = parseAnyCfg(data.compact)
-            if not parsed then
-                if not silent then toast("gid.lua", "Saved config is invalid: " .. tostring(result), 1.5) end
-                return
+
+    local keys = {
+        DB_KEY,
+        "gid_cfg_v34_backup",
+        "gid_cfg_v34_backup2",
+        "gid_cfg_last_good",
+        "gid_cfg_v3",
+    }
+    for _, key in ipairs(keys) do
+        local ok, stored = DB_STORE.readSafe(key)
+        if ok and stored ~= nil then
+            if type(stored) == "string" then
+                local parsed = parseAnyCfg(stored)
+                if hasCompatibleSettings(parsed) then return parsed, key end
+            elseif type(stored) == "table" then
+                if type(stored.compact) == "string" then
+                    local parsed = parseAnyCfg(stored.compact)
+                    if hasCompatibleSettings(parsed) then return parsed, key end
+                else
+                    local candidate = stored.settings or stored
+                    if hasCompatibleSettings(candidate) then return candidate, key end
+                end
             end
-            local n = applyCfg(parsed)
-            if not silent then toast("gid.lua", "Loaded " .. tostring(n) .. " settings", 1.5) end
-            return
         end
-        local n = applyCfg(data.settings or data)
-        if not silent then toast("gid.lua", "Loaded legacy config (" .. tostring(n) .. ")", 1.5) end
-        return
     end
-    if not silent then toast("gid.lua", "Unsupported saved config", 1.5) end
+    return nil, nil
+end
+
+SettingsUI.loadCfg = function(silent)
+    local data, sourceKey = SettingsUI.readSavedConfig()
+    if not data then
+        if not silent then toast("gid.lua", "No local config · use Find cloud configs", 1.8) end
+        return false
+    end
+    local n = applyCfg(data)
+    local code = compactCfg(collectCfg())
+    SettingsUI.lastPersistedConfigCode = code
+    SettingsUI.lastPersistenceAt = os.clock()
+    SettingsUI.saveCfg(true)
+    if not silent then toast("gid.lua", "Loaded " .. tostring(n) .. " settings", 1.5) end
+    return true
 end
 
 local function exportCfg()
@@ -3968,9 +4286,9 @@ SettingsUI.publish = function()
         local result, requestError = SettingsUI.request("POST", "/api/export", payload)
         if not result then toast("CLOUD", "Publish failed: " .. tostring(requestError), 2.2); return end
         if type(result.id) ~= "string" then toast("CLOUD", "Worker did not return a code", 2); return end
+        SettingsUI.lastCode = result.id
         pcall(SettingsUI.codeBox.set, SettingsUI.codeBox, result.id, true)
-        pcall(database.write, "gid_cloud_last_code", result.id)
-        pcall(database.flush)
+        DB_STORE.writeCopies({ "gid_cloud_last_code", "gid_cloud_last_code_backup", "gid_cloud_last_code_backup2" }, result.id)
         local copied = false
         if type(setclipboard) == "function" then copied = pcall(setclipboard, result.id)
         elseif type(toclipboard) == "function" then copied = pcall(toclipboard, result.id) end
@@ -3979,25 +4297,120 @@ SettingsUI.publish = function()
     end)
 end
 
+SettingsUI.loadCode = function(code)
+    code = tostring(code or ""):upper():gsub("%s+", "")
+    if not code:match("^[A-Z0-9]+$") or #code < 3 or #code > 48 then
+        toast("CLOUD", "Enter a valid config code", 1.8)
+        return false
+    end
+    local result, err = SettingsUI.request("GET", "/cfg?id=" .. code)
+    if not result then
+        toast("CLOUD", "Load failed: " .. tostring(err), 2.2)
+        return false
+    end
+
+    local payload = result.data or result.settings or result.config or result.payload or result
+    if type(payload) == "string" then
+        local parsed, parseError = parseAnyCfg(payload)
+        if not parsed then toast("CLOUD", "Invalid config: " .. tostring(parseError), 2); return false end
+        payload = parsed
+    end
+    if type(payload) == "table" and type(payload.compact) == "string" then
+        local parsed, parseError = parseAnyCfg(payload.compact)
+        if not parsed then toast("CLOUD", "Invalid config: " .. tostring(parseError), 2); return false end
+        payload = parsed
+    elseif type(payload) == "table" and type(payload.settings) == "table" then
+        payload = payload.settings
+    elseif type(payload) == "table" and type(payload.data) == "table" then
+        payload = payload.data
+    end
+    if type(payload) ~= "table" then
+        toast("CLOUD", "Config data is empty", 2)
+        return false
+    end
+
+    local applied = applyCfg(payload)
+    if applied <= 0 then
+        toast("CLOUD", "Config has no settings compatible with this script", 2.2)
+        return false
+    end
+
+    SettingsUI.lastCode = code
+    pcall(SettingsUI.codeBox.set, SettingsUI.codeBox, code, true)
+    pcall(SettingsUI.nameBox.set, SettingsUI.nameBox, tostring(result.config_name or "Imported config"), true)
+    DB_STORE.writeCopies({ "gid_cloud_last_code", "gid_cloud_last_code_backup", "gid_cloud_last_code_backup2" }, code)
+    SettingsUI.saveCfg(true)
+    toast("CLOUD", "Loaded " .. tostring(result.config_name or code) .. " · " .. tostring(applied) .. " settings", 2.4)
+    client.log("[gid][cloud] loaded code=" .. code .. " creator=" .. tostring(result.owner_username or "unknown") .. " settings=" .. tostring(applied))
+    return true
+end
+
 SettingsUI.load = function()
     SettingsUI.run("load", function()
         local code, fieldError = SettingsUI.readCode()
-        if not code then toast("CLOUD", fieldError, 1.8); return end
-        local result, err = SettingsUI.request("GET", "/cfg?id=" .. code)
-        if not result then toast("CLOUD", "Load failed: " .. tostring(err), 2.2); return end
-        local payload = result.data or result.settings or result
-        if type(payload) == "string" then
-            local parsed, parseError = parseAnyCfg(payload)
-            if not parsed then toast("CLOUD", "Invalid config: " .. tostring(parseError), 2); return end
-            payload = parsed
+        if not code then
+            if SettingsUI.lastCode and SettingsUI.lastCode ~= "" then
+                code = SettingsUI.lastCode
+            else
+                toast("CLOUD", "No code entered. Loading your cloud list...", 1.8)
+                SettingsUI.findCloudConfigs(true)
+                return
+            end
         end
-        if type(payload) == "table" and type(payload.settings) == "table" then payload = payload.settings end
-        if type(payload) ~= "table" then toast("CLOUD", "Config data is empty", 2); return end
-        local applied = applyCfg(payload)
-        pcall(SettingsUI.nameBox.set, SettingsUI.nameBox, tostring(result.config_name or "Imported config"), true)
-        toast("CLOUD", "Loaded " .. tostring(result.config_name or code) .. " by " .. tostring(result.owner_username or "unknown"), 2.4)
-        client.log("[gid][cloud] loaded code=" .. code .. " creator=" .. tostring(result.owner_username or "unknown") .. " settings=" .. tostring(applied))
+        SettingsUI.loadCode(code)
     end)
+end
+
+SettingsUI.cloudButtons = {}
+SettingsUI.findCloudConfigs = function(alreadyBusy)
+    local function fetchAndRender()
+        local result, err = SettingsUI.request("GET", "/api/configs")
+        if not result then toast("CLOUD", "List failed: " .. tostring(err), 2.2); return end
+        local items = type(result.items) == "table" and result.items or {}
+        local username = string.lower(SettingsUI.getLocalUsername() or "")
+        local own, others = {}, {}
+        for _, item in ipairs(items) do
+            if type(item) == "table" and type(item.id) == "string" then
+                if string.lower(tostring(item.owner_username or "")) == username then
+                    own[#own + 1] = item
+                else
+                    others[#others + 1] = item
+                end
+            end
+        end
+        local selected = #own > 0 and own or others
+        for _, button in ipairs(SettingsUI.cloudButtons) do
+            pcall(function() button:Destroy() end)
+        end
+        SettingsUI.cloudButtons = {}
+        local limit = math.min(#selected, 20)
+        for i = 1, limit do
+            local item = selected[i]
+            local configName = tostring(item.config_name or "Untitled")
+            local code = tostring(item.id)
+            local ownerText = item.owner_username and (" · " .. tostring(item.owner_username)) or ""
+            local label = "Load " .. configName .. " · " .. code .. ownerText
+            local button = SettingsUI.cloud:new_button(label, function()
+                SettingsUI.run("load listed config", function()
+                    SettingsUI.loadCode(code)
+                end)
+            end)
+            if button then SettingsUI.cloudButtons[#SettingsUI.cloudButtons + 1] = button end
+        end
+        if #selected == 0 then
+            toast("CLOUD", "No cloud configs found", 2)
+        elseif #own == 0 then
+            toast("CLOUD", "No configs by you · showing shared configs", 2.2)
+        else
+            toast("CLOUD", "Found " .. tostring(#own) .. " configs · choose one below", 2.2)
+        end
+        client.log("[gid][cloud] listed " .. tostring(#items) .. " configs; own=" .. tostring(#own))
+    end
+    if alreadyBusy then
+        fetchAndRender()
+    else
+        SettingsUI.run("list", fetchAndRender)
+    end
 end
 
 SettingsUI.update = function()
@@ -4029,39 +4442,48 @@ SettingsUI.delete = function()
     end)
 end
 
-SettingsUI.list = function()
-    SettingsUI.run("list", function()
-        local result, err = SettingsUI.request("GET", "/api/configs")
-        if not result then toast("CLOUD", "List failed: " .. tostring(err), 2.2); return end
-        local items = result.items or {}
-        for _, item in ipairs(items) do
-            if type(item) == "table" then
-                client.log(string.format("[gid][cloud] %s | %s | by %s | %s",
-                    tostring(item.id), tostring(item.config_name), tostring(item.owner_username), tostring(item.created_at)))
-            end
-        end
-        toast("CLOUD", "Listed " .. tostring(#items) .. " configs in console", 2.2)
-    end)
-end
 
 SettingsUI.cloud:new_button("Publish my config", SettingsUI.publish)
 SettingsUI.cloud:new_button("Load config by code", SettingsUI.load)
 SettingsUI.cloud:new_button("Update my config", SettingsUI.update)
 SettingsUI.cloud:new_button("Delete my config", SettingsUI.delete)
-SettingsUI.cloud:new_button("List cloud configs", SettingsUI.list)
-SettingsUI.cloud:new_label("Publishing uses your Roblox Username (Name). Only the stored creator can update or delete.")
+SettingsUI.cloud:new_button("Find my cloud configs", SettingsUI.findCloudConfigs)
+SettingsUI.cloud:new_label("If the local database is empty, find your saved cloud configs here. Only the creator can update or delete.")
 
-SettingsUI.localSection:new_button("Save config", saveCfg)
-SettingsUI.localSection:new_button("Load config", function() loadCfg(false) end)
+SettingsUI.localSection:new_button("Save config", function() SettingsUI.saveCfg(false) end)
+SettingsUI.localSection:new_button("Load config", function() SettingsUI.loadCfg(false) end)
 SettingsUI.localSection:new_button("Export share code", exportCfg)
 SettingsUI.localSection:new_button("Import share code", importCfg)
+SettingsUI.localSection:new_label("Local auto-save is enabled. Multiple verified copies are kept in the database.")
 AIM_DIAG.statusLabel = SettingsUI.debug:new_label("AIM monitor: waiting for first tick")
+AIM_DIAG.perf.label = SettingsUI.debug:new_label("Script tick: collecting samples...")
+SettingsUI.debug:new_label("Tick time measures this script callback only, not the full game FPS.")
 SettingsUI.debug:new_button("Reset resolver / desync memory", function() resetTrackers(); D.bad, D.bias = {}, false; toast("gid.lua", "Memory reset", 1.2) end)
 SettingsUI.debug:new_button("Dump UI flags to console", function()
     local ok, list = pcall(ui.list)
     if ok and type(list) == "table" then for i, p in ipairs(list) do client.log(tostring(i) .. " " .. tostring(p)) end end
 end)
+-- Configs and Settings are independent first-class navigation tabs.
+
+SettingsUI.persistenceRunning = true
+SettingsUI.startConfigAutosave = function()
+    task.spawn(function()
+        while SettingsUI.persistenceRunning do
+            task.wait(10)
+            if not SettingsUI.persistenceRunning then break end
+            local ok, code = pcall(function() return compactCfg(collectCfg()) end)
+            if ok and type(code) == "string" then
+                local changed = code ~= SettingsUI.lastPersistedConfigCode
+                local heartbeat = (os.clock() - SettingsUI.lastPersistenceAt) >= 60
+                if changed or heartbeat then SettingsUI.saveCfg(true) end
+            end
+        end
+    end)
+end
+
 client.set_event_callback("shutdown", function()
+    SettingsUI.persistenceRunning = false
+    pcall(function() SettingsUI.saveCfg(true) end)
     if GIDUI.SetCursorState then pcall(GIDUI.SetCursorState, false) end
     if GIDUI.ScreenGui then pcall(function() GIDUI.ScreenGui:Destroy() end) end
     if gidNotifyGui then pcall(function() gidNotifyGui:Destroy() end) end
@@ -4070,7 +4492,16 @@ client.set_event_callback("shutdown", function()
     A("reset"); R("reset"); pcall(sounds.reset_hitsound); pcall(sounds.reset_killsound); pcall(clantag.reset)
 end)
 
-loadCfg(true)
+SettingsUI.loadCfg(true)
+if not SettingsUI.lastPersistedConfigCode then
+    local ok, code = pcall(function() return compactCfg(collectCfg()) end)
+    if ok then
+        SettingsUI.lastPersistedConfigCode = code
+        pcall(SettingsUI.saveCfg, true)
+    end
+    SettingsUI.lastPersistenceAt = os.clock()
+end
+SettingsUI.startConfigAutosave()
 
 toast("gid.lua v" .. VERSION, "loaded", 2)
 client.log("[gid] v" .. VERSION .. " loaded")
