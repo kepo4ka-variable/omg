@@ -1,4 +1,4 @@
-local VERSION = "6.6"
+local VERSION = "6.7"
 local ICON = "rbxassetid://10734975692"
 local SPLASH_AVATAR = "rbxassetid://78631036205622"
 local SPLASH_AVATAR_THUMB = "rbxthumb://type=Asset&id=78631036205622&w=420&h=420"
@@ -2919,6 +2919,8 @@ local function newState()
         baimMiss = false, bodyLethal = false, wb = false, air = false, cls = 1,
         lcBoostUntil = 0, hist = {}, bruteIdx = 1, conf = 0.5, hitStreak = 0,
         forced = false, preferCustom = 0, nativeSide = 0, choked = 0,
+        -- Beta-Bayesian evidence per candidate angle; neutral prior is Beta(1, 1).
+        bayes = {},
     }
 end
 local function getST(slot)
@@ -3144,6 +3146,27 @@ local function learn(st, a, delta)
         if kk ~= k then local nv = vv * 0.93; st.sc[kk] = (nv > -0.05 and nv < 0.05) and nil or nv end
     end
     st.sc[k] = clamp((st.sc[k] or 0) + delta, -4, 6)
+
+    -- Keep a small Beta posterior alongside the existing score system.
+    -- Hits increase alpha, resolver misses increase beta; bounded evidence
+    -- prevents one long session from overpowering fresh observations.
+    st.bayes = st.bayes or {}
+    local posterior = st.bayes[k] or { a = 1, b = 1 }
+    if delta > 0 then posterior.a = posterior.a + 1
+    elseif delta < 0 then posterior.b = posterior.b + 1 end
+    local total = posterior.a + posterior.b
+    if total > 24 then
+        posterior.a = 1 + (posterior.a - 1) * 0.75
+        posterior.b = 1 + (posterior.b - 1) * 0.75
+    end
+    st.bayes[k] = posterior
+end
+
+local function bayesScore(st, angle)
+    local posterior = st.bayes and st.bayes[banKey(st, angle)]
+    if not posterior then return 0 end
+    local odds = math.log((posterior.a or 1) / (posterior.b or 1))
+    return clamp(odds, -1.25, 1.25) * 0.85
 end
 local function fallbackUnbanned(st, list)
     for i = 1, #list do if not isBanned(st, list[i]) then return list[i] end end
@@ -3208,7 +3231,8 @@ local function smartPick(st, tickN, now)
             local sgn = (a > 0) and 1 or ((a < 0) and -1 or 0)
             local sc = (sgn == side and 1.0 or 0) + (math.abs(a - side * mag) <= 6 and 0.8 or 0)
                 + (sgn ~= 0 and sgn == st.nativeSide and 0.35 or 0) + ((st.lbyDelta or 0) * a > 0 and 0.2 or 0)
-                + (a == 0 and ((mag < 22) and 0.6 or -0.4) or 0) + (st.sc[banKey(st, a)] or 0) - math.abs(math.abs(a) - mag) * 0.004
+                + (a == 0 and ((mag < 22) and 0.6 or -0.4) or 0) + (st.sc[banKey(st, a)] or 0)
+                + bayesScore(st, a) - math.abs(math.abs(a) - mag) * 0.004
             if sc > bestSc then best, bestSc = a, sc end
         end
     end
@@ -3575,6 +3599,19 @@ local function trackBind(key, state, label)
     if prev ~= nil and prev ~= state then toast("gid.lua", label .. ": " .. (state and "ON" or "OFF"), 1.0) end
 end
 
+local function profilePhase(name, started)
+    local perf = AIM_DIAG.perf
+    if not perf then return end
+    perf.phases = perf.phases or {}
+    local item = perf.phases[name]
+    if not item then item = { total = 0, samples = 0, max = 0, last = 0 }; perf.phases[name] = item end
+    local elapsed = (os.clock() - started) * 1000
+    item.last = elapsed
+    item.total = item.total + elapsed
+    item.samples = item.samples + 1
+    if elapsed > item.max then item.max = elapsed end
+end
+
 local function onTick()
     local tickN = S.tc + 1; S.tc = tickN; local now = os.clock()
     if tickN - S.poll >= 4 then S.poll = tickN; pollCfg() end
@@ -3595,7 +3632,9 @@ local function onTick()
     end
     local okE, eye = pcall(client.eye_position); D.eye = (okE and typeof(eye) == "Vector3") and eye or nil
 
+    local phaseStarted = os.clock()
     refreshServerInfo(); refreshEnemies()
+    profilePhase("scan", phaseStarted)
     if tickN % 8 == 1 or not S.group then S.group = weaponGroup() end
     if S.group ~= HCB.group then HCB.group, HCB.bump, HCB.rate = S.group, 0, 0; S.rageSig = nil end
 
@@ -3622,11 +3661,13 @@ local function onTick()
             R("set_resolver_baim_after_misses", mode == "Smart" and 0 or (C.res_baim or 2))
         end
         S.customRes = (C.res_on == true)
+        phaseStarted = os.clock()
         for i = 1, S.enemN do
             local plr = ENEM[i]; local slot = slotKey(plr); local st = getST(slot)
             if S.customRes then resolveEnemy(plr, st, tickN, now) end
             perPlayerRage(plr, slot, st, dmg, tickN, now, gmask)
         end
+        profilePhase("target_logic", phaseStarted)
     elseif S.rageState ~= false then
         local disabled = R("override_enabled", false)
         S.rageState = disabled and false or nil
@@ -3635,8 +3676,12 @@ local function onTick()
         S.resSig = nil
     end
 
+    phaseStarted = os.clock()
     aaTick(lpl, tickN, now); exploitTick(tickN, now); autoStopTick(); movementTick(tickN)
-    if tickN % 8 == 0 then miscTick() end
+    profilePhase("movement_aa", phaseStarted)
+    if tickN % 8 == 0 then
+        phaseStarted = os.clock(); miscTick(); profilePhase("misc", phaseStarted)
+    end
 
     trackBind("mindmg", K("k_mindmg"), "Min damage override (" .. tostring(C.ov_dmg) .. " HP)")
     trackBind("baim", K("k_baim"), "Force baim")
@@ -3652,6 +3697,8 @@ AIM_DIAG.perf = {
     maxMs = 0,
     avgMs = 0,
     label = nil,
+    phaseLabel = nil,
+    phases = {},
 }
 
 events.on_tick(function()
@@ -3672,10 +3719,25 @@ events.on_tick(function()
                 AIM_DIAG.perf.avgMs, AIM_DIAG.perf.maxMs, AIM_DIAG.perf.lastMs, S.enemN or 0
             )
         end
+        if AIM_DIAG.perf.phaseLabel then
+            local names = { "scan", "target_logic", "movement_aa", "misc" }
+            local parts = {}
+            for i = 1, #names do
+                local name = names[i]
+                local item = AIM_DIAG.perf.phases[name]
+                if item and item.samples > 0 then
+                    parts[#parts + 1] = string.format("%s %.2f/%.2f ms", name, item.total / item.samples, item.max)
+                end
+            end
+            AIM_DIAG.perf.phaseLabel.Text = "Phase avg/peak: " .. (#parts > 0 and table.concat(parts, " | ") or "collecting...")
+        end
         AIM_DIAG.perf.startedAt = now
         AIM_DIAG.perf.totalMs = 0
         AIM_DIAG.perf.samples = 0
-        PERF_DIAG.maxMs = 0
+        AIM_DIAG.perf.maxMs = 0
+        for _, item in pairs(AIM_DIAG.perf.phases) do
+            item.total, item.samples, item.max = 0, 0, 0
+        end
     end
     if not ok then fault("tick", err) end
 end)
@@ -4457,6 +4519,7 @@ SettingsUI.localSection:new_button("Import share code", importCfg)
 SettingsUI.localSection:new_label("Local auto-save is enabled. Multiple verified copies are kept in the database.")
 AIM_DIAG.statusLabel = SettingsUI.debug:new_label("AIM monitor: waiting for first tick")
 AIM_DIAG.perf.label = SettingsUI.debug:new_label("Script tick: collecting samples...")
+AIM_DIAG.perf.phaseLabel = SettingsUI.debug:new_label("Phase avg/peak: collecting...")
 SettingsUI.debug:new_label("Tick time measures this script callback only, not the full game FPS.")
 SettingsUI.debug:new_button("Reset resolver / desync memory", function() resetTrackers(); D.bad, D.bias = {}, false; toast("gid.lua", "Memory reset", 1.2) end)
 SettingsUI.debug:new_button("Dump UI flags to console", function()
