@@ -1,389 +1,575 @@
---[[
-    ZENIN UI - Public Interface Package
-    Version: 1.2.0
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
-    This file contains the menu layout and its public control interface only.
-    It does not include game logic, targeting code, movement automation,
-    rendering hooks, remote requests, or configuration storage.
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
 
-    Load this file in an environment that provides the documented SynUI
-    menu API. The returned ZENIN table exposes control values and callbacks
-    so a separate, trusted implementation can connect its own behavior.
+local old = playerGui:FindFirstChild("ZENIN_GUI")
+if old then old:Destroy() end
 
-    Quick start:
-        local ZENIN = dofile("ZENIN_UI_Public.lua")
-        local enabled = ZENIN.Get("Aimbot Enabled", false)
-        ZENIN.On("Aimbot Enabled", function(value)
-            print("Aimbot Enabled:", value)
-        end)
+local Theme = {
+    Background = Color3.fromRGB(15, 15, 18),
+    Header = Color3.fromRGB(12, 12, 15),
+    Card = Color3.fromRGB(22, 22, 26),
+    Element = Color3.fromRGB(30, 30, 35),
+    Hover = Color3.fromRGB(39, 39, 45),
+    Border = Color3.fromRGB(39, 39, 45),
+    Accent = Color3.fromRGB(150, 42, 42),
+    AccentSoft = Color3.fromRGB(190, 62, 58),
+    Text = Color3.fromRGB(240, 240, 244),
+    Muted = Color3.fromRGB(145, 145, 155),
+    Off = Color3.fromRGB(48, 48, 56),
+}
 
-    Public API:
-        ZENIN.Get(name, fallback)  Read a control value.
-        ZENIN.Set(name, value)     Update a writable control.
-        ZENIN.GetAll()             Return a snapshot of all control values.
-        ZENIN.On(name, callback)   Subscribe to a control or button event.
-        ZENIN.Pages                Access the created menu pages.
-        ZENIN.Elements             Access the underlying element handles.
-
-    Keep storage credentials and server-side authorization outside this file.
-]]
-
-local ZENIN = {}
-ZENIN.Name = "ZENIN"
-ZENIN.Version = "1.2.0"
-ZENIN.State = {}
-ZENIN.Elements = {}
-ZENIN.Callbacks = {}
-ZENIN.Pages = {}
-ZENIN.Sections = {}
-ZENIN.Ready = false
-
--- Register an event listener. Multiple listeners may subscribe to one control.
-function ZENIN.On(name, callback)
-    assert(type(name) == "string" and name ~= "", "ZENIN.On: invalid element name")
-    assert(type(callback) == "function", "ZENIN.On: callback must be a function")
-
-    local listeners = ZENIN.Callbacks[name]
-    if not listeners then
-        listeners = {}
-        ZENIN.Callbacks[name] = listeners
-    end
-
-    listeners[#listeners + 1] = callback
-    return callback
+local Font = Enum.Font.Gotham
+local FontBold = Enum.Font.GothamBold
+local Values = {}
+local Elements = {}
+local Connections = {}
+local function register(name, value, callback)
+    Values[name] = value
+    Elements[name] = { Value = value, Default = value, Callback = callback }
 end
-
--- Read the live widget value when possible, then fall back to the cached state.
-function ZENIN.Get(name, fallback)
-    local element = ZENIN.Elements[name]
-    if element and type(element.get) == "function" then
-        local ok, value = pcall(element.get, element)
-        if ok then
-            ZENIN.State[name] = value
-            return value
-        end
+local function setValue(name, value)
+    Values[name] = value
+    local entry = Elements[name]
+    if entry then
+        entry.Value = value
+        if entry.Callback then task.spawn(entry.Callback, value) end
     end
-    local value = ZENIN.State[name]
+end
+local function getValue(name, fallback)
+    local value = Values[name]
     if value == nil then return fallback end
     return value
 end
 
--- Update a widget through its public handle. The second return value is an error.
-function ZENIN.Set(name, value, silent)
-    local element = ZENIN.Elements[name]
-    if not element or type(element.set) ~= "function" then
-        return false, "Unknown or read-only element: " .. tostring(name)
-    end
-    local ok, err = pcall(element.set, element, value, silent == true)
-    if not ok then return false, tostring(err) end
-    ZENIN.State[name] = value
-    return true
+local function corner(object, radius)
+    local item = Instance.new("UICorner")
+    item.CornerRadius = UDim.new(0, radius or 7)
+    item.Parent = object
+    return item
+end
+local function stroke(object, color, thickness)
+    local item = Instance.new("UIStroke")
+    item.Color = color or Theme.Border
+    item.Thickness = thickness or 1
+    item.Parent = object
+    return item
+end
+local function tween(object, duration, properties)
+    local item = TweenService:Create(object, TweenInfo.new(duration, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), properties)
+    item:Play()
+    return item
+end
+local function makeLabel(parent, text, size, color, bold)
+    local label = Instance.new("TextLabel")
+    label.BackgroundTransparency = 1
+    label.Text = text
+    label.TextColor3 = color or Theme.Text
+    label.TextSize = size or 12
+    label.Font = bold and FontBold or Font
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = parent
+    return label
 end
 
--- Return a fresh snapshot; callers can safely edit this table without changing UI state.
-function ZENIN.GetAll()
-    local values = {}
-    for name in pairs(ZENIN.Elements) do
-        values[name] = ZENIN.Get(name)
-    end
-    return values
+local gui = Instance.new("ScreenGui")
+gui.Name = "ZENIN_GUI"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = playerGui
+
+local watermark = Instance.new("TextButton")
+watermark.Name = "Watermark"
+watermark.Size = UDim2.fromOffset(132, 30)
+watermark.Position = UDim2.fromOffset(14, 14)
+watermark.BackgroundColor3 = Theme.Header
+watermark.Text = "B   ZENIN  |  TEST"
+watermark.TextColor3 = Theme.Text
+watermark.TextSize = 11
+watermark.Font = FontBold
+watermark.AutoButtonColor = false
+watermark.Parent = gui
+corner(watermark, 8)
+stroke(watermark, Theme.Border)
+
+local window = Instance.new("Frame")
+window.Name = "MainWindow"
+window.Size = UDim2.fromOffset(720, 500)
+window.Position = UDim2.fromScale(0.5, 0.5)
+window.AnchorPoint = Vector2.new(0.5, 0.5)
+window.BackgroundColor3 = Theme.Background
+window.BorderSizePixel = 0
+window.Parent = gui
+corner(window, 10)
+stroke(window, Theme.Border)
+
+local mobileLayout = false
+local refreshCards
+local function updateScale()
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+    local size = camera.ViewportSize
+    mobileLayout = size.X < 650
+    local width = math.max(280, math.min(720, size.X - 20))
+    local height = math.max(300, math.min(500, size.Y - 24))
+    window.Size = UDim2.fromOffset(width, height)
+end
+updateScale()
+if workspace.CurrentCamera then
+    table.insert(Connections, workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+        updateScale()
+        refreshCards()
+    end))
 end
 
--- Return a registered widget or page without exposing internal lookup logic.
-function ZENIN.GetElement(name)
-    return ZENIN.Elements[name]
-end
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 46)
+header.BackgroundColor3 = Theme.Header
+header.BorderSizePixel = 0
+header.Parent = window
+corner(header, 10)
+local headerCover = Instance.new("Frame")
+headerCover.Size = UDim2.new(1, 0, 0, 10)
+headerCover.Position = UDim2.new(0, 0, 1, -10)
+headerCover.BackgroundColor3 = Theme.Header
+headerCover.BorderSizePixel = 0
+headerCover.Parent = header
+local logo = makeLabel(header, "B", 18, Theme.AccentSoft, true)
+logo.Position = UDim2.fromOffset(16, 0)
+logo.Size = UDim2.fromOffset(22, 46)
+local title = makeLabel(header, "ZENIN", 13, Theme.Text, true)
+title.Position = UDim2.fromOffset(42, 0)
+title.Size = UDim2.fromOffset(100, 46)
+local version = makeLabel(header, "COMMUNITY INTERFACE", 9, Theme.Muted, false)
+version.Position = UDim2.fromOffset(142, 1)
+version.Size = UDim2.fromOffset(180, 44)
 
-function ZENIN.GetPage(name)
-    return ZENIN.Pages[name]
-end
+local close = Instance.new("TextButton")
+close.Size = UDim2.fromOffset(28, 28)
+close.Position = UDim2.new(1, -40, 0, 9)
+close.BackgroundColor3 = Theme.Element
+close.Text = "×"
+close.TextColor3 = Theme.Muted
+close.TextSize = 18
+close.Font = Font
+close.AutoButtonColor = false
+close.Parent = header
+corner(close, 6)
 
-local function emit(name, ...)
-    local listeners = ZENIN.Callbacks[name]
-    if not listeners then return end
-    for i = 1, #listeners do
-        local ok, err = pcall(listeners[i], ...)
-        if not ok and type(client) == "table" and type(client.log) == "function" then
-            pcall(client.log, "[ZENIN] callback " .. name .. ": " .. tostring(err))
+local tabBar = Instance.new("Frame")
+tabBar.Size = UDim2.new(1, -24, 0, 34)
+tabBar.Position = UDim2.fromOffset(12, 54)
+tabBar.BackgroundTransparency = 1
+tabBar.Parent = window
+local tab = Instance.new("TextButton")
+tab.Size = UDim2.fromOffset(90, 30)
+tab.BackgroundColor3 = Theme.Element
+tab.Text = "TEST"
+tab.TextColor3 = Theme.Text
+tab.TextSize = 11
+tab.Font = FontBold
+tab.AutoButtonColor = false
+tab.Parent = tabBar
+corner(tab, 6)
+local tabLine = Instance.new("Frame")
+tabLine.Size = UDim2.new(1, -18, 0, 2)
+tabLine.Position = UDim2.new(0, 9, 1, -3)
+tabLine.BackgroundColor3 = Theme.AccentSoft
+tabLine.BorderSizePixel = 0
+tabLine.Parent = tab
+
+local content = Instance.new("ScrollingFrame")
+content.Name = "TestContent"
+content.Size = UDim2.new(1, -24, 1, -104)
+content.Position = UDim2.fromOffset(12, 94)
+content.BackgroundTransparency = 1
+content.BorderSizePixel = 0
+content.ScrollBarThickness = 3
+content.ScrollBarImageColor3 = Theme.Accent
+content.AutomaticCanvasSize = Enum.AutomaticSize.Y
+content.CanvasSize = UDim2.new()
+content.Parent = window
+local columns = Instance.new("Frame")
+columns.Name = "ResponsiveColumns"
+columns.Size = UDim2.new(1, 0, 0, 0)
+columns.AutomaticSize = Enum.AutomaticSize.Y
+columns.BackgroundTransparency = 1
+columns.Parent = content
+local columnsLayout = Instance.new("UIListLayout")
+columnsLayout.FillDirection = Enum.FillDirection.Horizontal
+columnsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+columnsLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+columnsLayout.Padding = UDim.new(0, 10)
+columnsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+columnsLayout.Parent = columns
+local leftColumn = Instance.new("Frame")
+leftColumn.Name = "LeftColumn"
+leftColumn.Size = UDim2.new(0.5, -5, 0, 0)
+leftColumn.AutomaticSize = Enum.AutomaticSize.Y
+leftColumn.BackgroundTransparency = 1
+leftColumn.Parent = columns
+local rightColumn = Instance.new("Frame")
+rightColumn.Name = "RightColumn"
+rightColumn.Size = UDim2.new(0.5, -5, 0, 0)
+rightColumn.AutomaticSize = Enum.AutomaticSize.Y
+rightColumn.BackgroundTransparency = 1
+rightColumn.Parent = columns
+local function makeColumnLayout(column)
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 10)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = column
+    return layout
+end
+makeColumnLayout(leftColumn)
+makeColumnLayout(rightColumn)
+local cardCount = 0
+local allCards = {}
+refreshCards = function()
+    local camera = workspace.CurrentCamera
+    local isMobile = camera and camera.ViewportSize.X < 650
+    leftColumn.Size = isMobile and UDim2.new(1, 0, 0, 0) or UDim2.new(0.5, -5, 0, 0)
+    rightColumn.Size = UDim2.new(0.5, -5, 0, 0)
+    rightColumn.Visible = not isMobile
+    for index, frame in ipairs(allCards) do
+        if isMobile then
+            frame.Parent = leftColumn
+        elseif index % 2 == 1 then
+            frame.Parent = leftColumn
+        else
+            frame.Parent = rightColumn
         end
+        frame.Size = UDim2.new(1, 0, 0, 0)
     end
 end
 
-local ICONS = {
-    Aim = "rbxassetid://7733765307",
-    AntiAim = "rbxassetid://7733774602",
-    Resolver = "rbxassetid://7733949149",
-    Visuals = "rbxassetid://7733774602",
-    Misc = "rbxassetid://7733919017",
-    Configs = "rbxassetid://7733793319",
-    Settings = "rbxassetid://7734053495",
-}
+local function card(name, description)
+    local frame = Instance.new("Frame")
+    frame.Name = name:gsub("%s+", "")
+    frame.Size = UDim2.new(1, 0, 0, 0)
+    frame.AutomaticSize = Enum.AutomaticSize.Y
+    frame.BackgroundColor3 = Theme.Card
+    frame.BorderSizePixel = 0
+    cardCount = cardCount + 1
+    table.insert(allCards, frame)
+    frame.Parent = cardCount % 2 == 1 and leftColumn or rightColumn
+    corner(frame, 8)
+    stroke(frame, Theme.Border)
+    local padding = Instance.new("UIPadding")
+    padding.PaddingTop = UDim.new(0, 11)
+    padding.PaddingBottom = UDim.new(0, 11)
+    padding.PaddingLeft = UDim.new(0, 12)
+    padding.PaddingRight = UDim.new(0, 12)
+    padding.Parent = frame
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 9)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = frame
+    local heading = makeLabel(frame, name, 13, Theme.Text, true)
+    heading.Size = UDim2.new(1, 0, 0, 17)
+    if description then
+        local sub = makeLabel(frame, description, 10, Theme.Muted, false)
+        sub.Size = UDim2.new(1, 0, 0, 14)
+    end
+    refreshCards()
+    return frame
+end
 
--- Create a widget, register its handle, and cache its initial value.
-local function bind(section, kind, name, ...)
-    local method = section[kind]
-    if type(method) ~= "function" then
-        error("ZENIN UI: API method missing: " .. tostring(kind), 2)
+local function addToggle(parent, name, default, callback)
+    register(name, default == true, callback)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 34)
+    row.BackgroundTransparency = 1
+    row.Parent = parent
+    local label = makeLabel(row, name, 11, default and Theme.Text or Theme.Muted, false)
+    label.Size = UDim2.new(1, -62, 1, 0)
+    label.TextSize = 12
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.fromOffset(42, 22)
+    button.Position = UDim2.new(1, -42, 0.5, -11)
+    button.BackgroundColor3 = default and Theme.Accent or Theme.Off
+    button.Text = ""
+    button.AutoButtonColor = false
+    button.Parent = row
+    corner(button, 9)
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.fromOffset(16, 16)
+    knob.Position = UDim2.new(default and 1 or 0, default and -19 or 3, 0.5, -8)
+    knob.BackgroundColor3 = Color3.fromRGB(245, 245, 247)
+    knob.Parent = button
+    corner(knob, 7)
+    local state = default == true
+    button.Activated:Connect(function()
+        state = not state
+        setValue(name, state)
+        tween(button, 0.14, { BackgroundColor3 = state and Theme.Accent or Theme.Off })
+        tween(knob, 0.14, { Position = UDim2.new(state and 1 or 0, state and -19 or 3, 0.5, -8) })
+        label.TextColor3 = state and Theme.Text or Theme.Muted
+    end)
+end
+
+local function addSlider(parent, name, minValue, maxValue, default, suffix, callback)
+    register(name, default, callback)
+    local wrap = Instance.new("Frame")
+    wrap.Size = UDim2.new(1, 0, 0, 52)
+    wrap.BackgroundTransparency = 1
+    wrap.Parent = parent
+    local label = makeLabel(wrap, name, 11, Theme.Text, false)
+    label.Size = UDim2.new(1, -70, 0, 17)
+    local valueLabel = makeLabel(wrap, tostring(default) .. (suffix or ""), 10, Theme.AccentSoft, true)
+    valueLabel.Size = UDim2.fromOffset(68, 17)
+    valueLabel.Position = UDim2.new(1, -68, 0, 0)
+    valueLabel.TextXAlignment = Enum.TextXAlignment.Right
+    local track = Instance.new("TextButton")
+    track.Size = UDim2.new(1, 0, 0, 5)
+    track.Position = UDim2.fromOffset(0, 37)
+    track.BackgroundColor3 = Theme.Off
+    track.Text = ""
+    track.AutoButtonColor = false
+    track.Parent = wrap
+    corner(track, 4)
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.new(math.clamp((default - minValue) / (maxValue - minValue), 0, 1), 0, 1, 0)
+    fill.BackgroundColor3 = Theme.Accent
+    fill.Parent = track
+    corner(fill, 4)
+    local dragging = false
+    local function update(x)
+        local alpha = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+        local value = minValue + (maxValue - minValue) * alpha
+        value = math.floor(value * 100 + 0.5) / 100
+        setValue(name, value)
+        fill.Size = UDim2.new(alpha, 0, 1, 0)
+        valueLabel.Text = tostring(value) .. (suffix or "")
     end
-    local element = method(section, name, ...)
-    ZENIN.Elements[name] = element
-    if element and type(element.get) == "function" then
-        local ok, value = pcall(element.get, element)
-        if ok then ZENIN.State[name] = value end
+    track.Activated:Connect(function() end)
+    track.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            update(input.Position.X)
+        end
+    end)
+    table.insert(Connections, UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            update(input.Position.X)
+        end
+    end))
+    table.insert(Connections, UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
+    end))
+end
+
+local function addDropdown(parent, name, options, default, callback)
+    register(name, default, callback)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 46)
+    row.BackgroundTransparency = 1
+    row.Parent = parent
+    local label = makeLabel(row, name, 11, Theme.Text, false)
+    label.Size = UDim2.new(0.48, 0, 1, 0)
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(0.52, 0, 0, 34)
+    button.Position = UDim2.new(0.48, 0, 0, 6)
+    button.BackgroundColor3 = Theme.Element
+    button.Text = tostring(default) .. "  ▾"
+    button.TextColor3 = Theme.Text
+    button.TextSize = 10
+    button.Font = Font
+    button.AutoButtonColor = false
+    button.Parent = row
+    corner(button, 5)
+    local index = table.find(options, default) or 1
+    button.Activated:Connect(function()
+        index = index % #options + 1
+        setValue(name, options[index])
+        button.Text = tostring(options[index]) .. "  ▾"
+    end)
+end
+
+local function addColor(parent, name, defaultColor, callback)
+    local palette = {
+        defaultColor,
+        Color3.fromRGB(150, 42, 42),
+        Color3.fromRGB(190, 62, 58),
+        Color3.fromRGB(82, 105, 150),
+        Color3.fromRGB(92, 145, 112),
+        Color3.fromRGB(145, 112, 170),
+    }
+    register(name, defaultColor, callback)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 28)
+    row.BackgroundTransparency = 1
+    row.Parent = parent
+    local label = makeLabel(row, name, 11, Theme.Text, false)
+    label.Size = UDim2.new(1, -54, 1, 0)
+    local swatch = Instance.new("TextButton")
+    swatch.Size = UDim2.fromOffset(38, 20)
+    swatch.Position = UDim2.new(1, -38, 0.5, -10)
+    swatch.BackgroundColor3 = defaultColor
+    swatch.Text = ""
+    swatch.AutoButtonColor = false
+    swatch.Parent = row
+    corner(swatch, 5)
+    local index = 1
+    swatch.Activated:Connect(function()
+        index = index % #palette + 1
+        local color = palette[index]
+        setValue(name, color)
+        tween(swatch, 0.12, { BackgroundColor3 = color })
+    end)
+end
+
+local function addButton(parent, name, callback)
+    register(name, false, callback)
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(1, 0, 0, 36)
+    button.BackgroundColor3 = Theme.Element
+    button.Text = name
+    button.TextColor3 = Theme.Text
+    button.TextSize = 11
+    button.Font = FontBold
+    button.AutoButtonColor = false
+    button.Parent = parent
+    corner(button, 6)
+    button.Activated:Connect(function()
+        if callback then task.spawn(callback) end
+        tween(button, 0.12, { BackgroundColor3 = Theme.Hover })
+        task.delay(0.13, function()
+            if button.Parent then tween(button, 0.12, { BackgroundColor3 = Theme.Element }) end
+        end)
+    end)
+end
+
+local aim = card("Aimbot", "Target selection and aim behavior")
+addToggle(aim, "Enabled", false)
+addToggle(aim, "Visible Check", true)
+addToggle(aim, "Team Check", true)
+addToggle(aim, "Prediction", true)
+addToggle(aim, "Multipoint", true)
+addDropdown(aim, "Target Mode", {"Closest To Crosshair", "Lowest Health", "Closest Distance"}, "Closest To Crosshair")
+addDropdown(aim, "Hitbox", {"Head", "Upper Body", "Body", "Nearest"}, "Head")
+addSlider(aim, "Field Of View", 1, 180, 30, "°")
+addSlider(aim, "Smoothness", 0, 100, 15, "%")
+addSlider(aim, "Prediction Amount", 0, 100, 35, "%")
+
+local antiAim = card("Anti-Aim", "Angle and state controls")
+addToggle(antiAim, "Enabled", false)
+addToggle(antiAim, "Inverter", false)
+addDropdown(antiAim, "Yaw Mode", {"Off", "Static", "Jitter", "Random"}, "Off")
+addSlider(antiAim, "Yaw Offset", -180, 180, 0, "°")
+addDropdown(antiAim, "Pitch Mode", {"Off", "Up", "Down", "Custom"}, "Off")
+addSlider(antiAim, "Pitch Offset", -89, 89, 0, "°")
+
+local resolver = card("Resolver", "Resolver configuration and diagnostics")
+addToggle(resolver, "Resolver Enabled", true)
+addToggle(resolver, "Adaptive Mode", true)
+addToggle(resolver, "Use Hit History", true)
+addDropdown(resolver, "Resolver Method", {"Adaptive", "Static", "Experimental"}, "Adaptive")
+addSlider(resolver, "Confidence", 0, 100, 65, "%")
+addSlider(resolver, "History Size", 1, 32, 8, "")
+
+local visuals = card("Visuals", "Interface-only visual preferences")
+addToggle(visuals, "Show Watermark", true, function(value) watermark.Visible = value end)
+addToggle(visuals, "Show Crosshair", false)
+addToggle(visuals, "Show Notifications", true)
+addToggle(visuals, "Show Hit Logs", true)
+addToggle(visuals, "Show Keybind List", false)
+addDropdown(visuals, "Notification Position", {"Center", "Bottom Right", "Top Right"}, "Center")
+addSlider(visuals, "Notification Duration", 1, 10, 3, "s")
+
+local misc = card("Miscellaneous", "General options and interface utilities")
+addToggle(misc, "Welcome Message", true)
+addToggle(misc, "Performance Mode", false)
+addToggle(misc, "Low Animation Mode", false)
+addToggle(misc, "Show FPS Counter", false)
+addDropdown(misc, "Menu Toggle Key", {"RightShift", "Insert", "End"}, "RightShift")
+addButton(misc, "Reset Interface Values", function()
+    for name, entry in pairs(Elements) do
+        if entry.Default ~= nil then setValue(name, entry.Default) end
     end
-    -- Buttons receive their action in the constructor. Replacing that callback
-    -- with a value-change listener would silently disable the button action.
-    if kind ~= "new_button" and element and type(element.set_callback) == "function" then
-        element:set_callback(function(value)
-            ZENIN.State[name] = value
-            emit(name, value)
+end)
+
+local configs = card("Configurations", "Local interface presets")
+addDropdown(configs, "Preset", {"Default", "Minimal", "High Contrast"}, "Default")
+addToggle(configs, "Auto Save", true)
+addToggle(configs, "Include Colors", true)
+addToggle(configs, "Include Keybinds", true)
+addButton(configs, "Export Settings", function()
+    local count = 0
+    for _ in pairs(Values) do count = count + 1 end
+    print("[ZENIN] Settings ready for export:", count)
+end)
+
+local settings = card("Settings", "Menu appearance and behavior")
+addToggle(settings, "Animations", true)
+addToggle(settings, "Unlock Cursor When Open", true)
+addToggle(settings, "Remember Last Tab", true)
+addDropdown(settings, "Theme", {"Dark Red", "Crimson", "Graphite", "Midnight"}, "Dark Red")
+addColor(settings, "Accent Color", Theme.Accent)
+addSlider(settings, "Animation Speed", 50, 150, 100, "%")
+
+local dragging = false
+local dragInput
+local dragStart, startPosition
+header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPosition = window.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
         end)
     end
-    return element
-end
-
--- All public pages are created through this helper so they remain discoverable.
-local function tab(name, icon)
-    if type(menu) ~= "table" or type(menu.new_tab) ~= "function" then
-        error("ZENIN UI requires menu.new_tab from the documented Lua API")
+end)
+header.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
     end
-    local page = menu.new_tab(name, icon)
-    ZENIN.Pages[name] = page
-    return page
-end
-
--- Sections are split between the left and right columns of each page.
-local function section(page, name, side)
-    if not page or type(page.new_section) ~= "function" then
-        error("ZENIN UI: new_section is unavailable")
+end)
+table.insert(Connections, UserInputService.InputChanged:Connect(function(input)
+    if dragging and dragInput and input == dragInput then
+        local delta = input.Position - dragStart
+        window.Position = UDim2.new(startPosition.X.Scale, startPosition.X.Offset + delta.X, startPosition.Y.Scale, startPosition.Y.Offset + delta.Y)
     end
-    local sec = page:new_section(name, side or "Left")
-    ZENIN.Sections[name] = sec
-    return sec
-end
+end))
 
-local function label(sec, text)
-    return bind(sec, "new_label", text)
-end
-local function toggle(sec, name, default)
-    return bind(sec, "new_toggle", name, default == true)
-end
-local function slider(sec, name, min, max, default, decimals, suffix)
-    return bind(sec, "new_slider", name, min, max, default, decimals or 0, suffix or "")
-end
-local function combo(sec, name, options, default)
-    return bind(sec, "new_combobox", name, options, default or options[1])
-end
-local function keybind(sec, name, mode, key)
-    return bind(sec, "new_keybind", name, mode or "Toggle", key or "None")
-end
-local function color(sec, name, default)
-    return bind(sec, "new_colorpicker", name, default)
-end
-local function textbox(sec, name, placeholder, default)
-    return bind(sec, "new_textbox", name, placeholder or "Enter a value", default or "")
-end
-local function button(sec, name, callback)
-    local handler = callback or function(...)
-        emit(name, ...)
+local open = true
+local function setOpen(state)
+    open = state
+    if state then
+        window.Visible = true
+        tween(window, 0.18, { BackgroundTransparency = 0 })
+    else
+        tween(window, 0.14, { BackgroundTransparency = 1 })
+        task.delay(0.15, function()
+            if not open and window.Parent then window.Visible = false end
+        end)
     end
-    return bind(sec, "new_button", name, handler)
+end
+close.Activated:Connect(function() setOpen(false) end)
+watermark.Activated:Connect(function() setOpen(not open) end)
+
+local toggleKey = Enum.KeyCode.RightShift
+table.insert(Connections, UserInputService.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if input.KeyCode == toggleKey then setOpen(not open) end
+end))
+
+local function cleanup()
+    for _, connection in ipairs(Connections) do
+        if connection and connection.Connected then connection:Disconnect() end
+    end
+    gui:Destroy()
 end
 
--- AIM: control layout only; runtime behavior is supplied by the host script.
-local aimPage = tab("ZENIN | Aim", ICONS.Aim)
-local aimMain = section(aimPage, "Aimbot", "Left")
-local aimTarget = section(aimPage, "Target Selection", "Right")
-local aimAccuracy = section(aimPage, "Accuracy", "Left")
-local aimAdvanced = section(aimPage, "Advanced", "Right")
-label(aimMain, "GENERAL")
-toggle(aimMain, "Aimbot Enabled", false)
-keybind(aimMain, "Aimbot Bind", "Hold", "None")
-combo(aimMain, "Activation Mode", {"Always", "On Key", "Toggle"}, "On Key")
-combo(aimMain, "Aim Mode", {"Single Target", "Multi Target"}, "Single Target")
-toggle(aimMain, "Visible Check", true)
-toggle(aimMain, "Team Check", true)
-label(aimTarget, "TARGET PRIORITY")
-combo(aimTarget, "Priority", {"Closest to Crosshair", "Lowest Health", "Closest Distance", "Highest Threat"}, "Closest to Crosshair")
-combo(aimTarget, "Hitbox", {"Head", "Upper Body", "Body", "Nearest"}, "Head")
-slider(aimTarget, "Maximum Distance", 25, 2000, 500, 0, " studs")
-slider(aimTarget, "Field of View", 1, 180, 30, 0, "°")
-label(aimAccuracy, "ACCURACY SETTINGS")
-slider(aimAccuracy, "Smoothness", 0, 100, 15, 0, "%")
-slider(aimAccuracy, "Prediction", 0, 100, 0, 0, "%")
-slider(aimAccuracy, "Hit Chance", 0, 100, 100, 0, "%")
-toggle(aimAccuracy, "Auto Prediction", false)
-toggle(aimAccuracy, "Adaptive Smoothness", false)
-label(aimAdvanced, "ADVANCED OPTIONS")
-toggle(aimAdvanced, "Ignore Knocked Targets", true)
-toggle(aimAdvanced, "Ignore Force Fields", true)
-toggle(aimAdvanced, "Target Lock", false)
-slider(aimAdvanced, "Target Switch Delay", 0, 1000, 100, 0, " ms")
+table.insert(Connections, script.Destroying:Connect(cleanup))
 
--- ANTI AIM: controls are intentionally independent of any angle override logic.
-local aaPage = tab("ZENIN | Anti-Aim", ICONS.AntiAim)
-local aaMain = section(aaPage, "Anti-Aim", "Left")
-local aaYaw = section(aaPage, "Yaw Settings", "Right")
-local aaPitch = section(aaPage, "Pitch Settings", "Left")
-local aaExtra = section(aaPage, "Additional", "Right")
-label(aaMain, "GENERAL")
-toggle(aaMain, "Anti-Aim Enabled", false)
-keybind(aaMain, "Anti-Aim Bind", "Toggle", "None")
-combo(aaMain, "Base Direction", {"Forward", "Backward", "Left", "Right", "At Target"}, "Backward")
-combo(aaMain, "Desync Mode", {"Off", "Static", "Jitter", "Adaptive"}, "Off")
-label(aaYaw, "YAW CONTROL")
-slider(aaYaw, "Yaw Offset", -180, 180, 180, 0, "°")
-combo(aaYaw, "Yaw Pattern", {"Static", "Jitter", "Spin", "Random"}, "Static")
-slider(aaYaw, "Jitter Range", 0, 180, 30, 0, "°")
-label(aaPitch, "PITCH CONTROL")
-combo(aaPitch, "Pitch Mode", {"Off", "Down", "Up", "Zero", "Custom"}, "Off")
-slider(aaPitch, "Pitch Offset", -89, 89, 0, 0, "°")
-toggle(aaPitch, "Adaptive Pitch", false)
-label(aaExtra, "EXTRA OPTIONS")
-toggle(aaExtra, "Freestanding", false)
-keybind(aaExtra, "Freestanding Bind", "Toggle", "None")
-toggle(aaExtra, "Edge Detection", false)
-toggle(aaExtra, "Avoid Overlap", true)
-
--- RESOLVER: exposes tuning values and diagnostic display preferences.
-local resolverPage = tab("ZENIN | Resolver", ICONS.Resolver)
-local resolverMain = section(resolverPage, "Resolver", "Left")
-local resolverLogic = section(resolverPage, "Analysis", "Right")
-local resolverVisual = section(resolverPage, "Diagnostics", "Left")
-local resolverExtra = section(resolverPage, "Advanced", "Right")
-label(resolverMain, "RESOLVER CONTROL")
-toggle(resolverMain, "Resolver Enabled", false)
-combo(resolverMain, "Resolver Mode", {"Adaptive", "Experimental", "Manual"}, "Adaptive")
-toggle(resolverMain, "Use Hit History", true)
-toggle(resolverMain, "Use Miss History", true)
-label(resolverLogic, "ANALYSIS")
-slider(resolverLogic, "Confidence Threshold", 1, 100, 65, 0, "%")
-slider(resolverLogic, "History Samples", 2, 64, 16, 0, " samples")
-combo(resolverLogic, "Detection Profile", {"Conservative", "Balanced", "Aggressive"}, "Balanced")
-toggle(resolverLogic, "Adaptive Weighting", true)
-label(resolverVisual, "DEBUG DISPLAY")
-toggle(resolverVisual, "Show Resolver Status", false)
-toggle(resolverVisual, "Show Confidence", false)
-toggle(resolverVisual, "Show Detection Details", false)
-label(resolverExtra, "ADVANCED")
-slider(resolverExtra, "Learning Rate", 1, 100, 25, 0, "%")
-slider(resolverExtra, "Evidence Decay", 0, 100, 10, 0, "%")
-toggle(resolverExtra, "Reset Learning On Round", false)
-
--- VISUALS: presentation settings only; no overlay renderer is created here.
-local visualsPage = tab("ZENIN | Visuals", ICONS.Visuals)
-local visualsMain = section(visualsPage, "Player Overlay", "Left")
-local visualsStyle = section(visualsPage, "Appearance", "Right")
-local visualsWorld = section(visualsPage, "World", "Left")
-local visualsHud = section(visualsPage, "HUD", "Right")
-label(visualsMain, "PLAYER DISPLAY")
-toggle(visualsMain, "Player Overlay", false)
-toggle(visualsMain, "Bounding Boxes", false)
-toggle(visualsMain, "Player Names", false)
-toggle(visualsMain, "Health Bars", false)
-toggle(visualsMain, "Distance Labels", false)
-toggle(visualsMain, "Team Colors", true)
-label(visualsStyle, "VISUAL STYLE")
-combo(visualsStyle, "Box Style", {"Corner", "Full", "Outline"}, "Corner")
-combo(visualsStyle, "Health Bar Style", {"Side", "Bottom", "Text"}, "Side")
-color(visualsStyle, "Enemy Color", Color3.fromRGB(220, 70, 70))
-color(visualsStyle, "Team Color", Color3.fromRGB(90, 150, 230))
-color(visualsStyle, "Text Color", Color3.fromRGB(245, 245, 245))
-label(visualsWorld, "WORLD DISPLAY")
-toggle(visualsWorld, "World Markers", false)
-toggle(visualsWorld, "Objective Markers", false)
-toggle(visualsWorld, "Item Labels", false)
-label(visualsHud, "ON-SCREEN DISPLAY")
-toggle(visualsHud, "Watermark", true)
-toggle(visualsHud, "Keybind List", false)
-toggle(visualsHud, "Hit Notifications", false)
-toggle(visualsHud, "Hit Logs", false)
-combo(visualsHud, "Notification Position", {"Center", "Bottom Right", "Top Right"}, "Center")
-
--- MISC: general options and convenience controls.
-local miscPage = tab("ZENIN | Misc", ICONS.Misc)
-local miscMovement = section(miscPage, "Movement", "Left")
-local miscUtility = section(miscPage, "Utilities", "Right")
-local miscAudio = section(miscPage, "Audio Feedback", "Left")
-local miscOther = section(miscPage, "Other", "Right")
-label(miscMovement, "MOVEMENT OPTIONS")
-toggle(miscMovement, "Auto Sprint", false)
-toggle(miscMovement, "Bunny Hop", false)
-toggle(miscMovement, "Strafe Assist", false)
-slider(miscMovement, "Movement Assist Strength", 0, 100, 50, 0, "%")
-label(miscUtility, "QUALITY OF LIFE")
-toggle(miscUtility, "Auto Respawn", false)
-toggle(miscUtility, "Auto Rejoin", false)
-toggle(miscUtility, "Low Resource Mode", false)
-combo(miscUtility, "Performance Profile", {"Default", "Balanced", "Low Usage"}, "Default")
-label(miscAudio, "SOUND")
-toggle(miscAudio, "Hit Sound", false)
-combo(miscAudio, "Hit Sound Style", {"Default", "Metallic", "Bell", "Custom"}, "Default")
-slider(miscAudio, "Hit Sound Volume", 0, 100, 60, 0, "%")
-toggle(miscAudio, "Kill Sound", false)
-label(miscOther, "OTHER OPTIONS")
-toggle(miscOther, "Show Welcome Message", true)
-toggle(miscOther, "Show Notifications", true)
-toggle(miscOther, "Enable Debug Output", false)
-
--- CONFIGS: buttons emit events; connect them to a separate local/cloud provider.
-local configPage = tab("ZENIN | Configs", ICONS.Configs)
-local localConfig = section(configPage, "Local Configurations", "Left")
-local cloudConfig = section(configPage, "Cloud Configurations", "Right")
-local configInfo = section(configPage, "Configuration Details", "Left")
-label(localConfig, "LOCAL STORAGE")
-textbox(localConfig, "Local Config Name", "Configuration name", "default")
-button(localConfig, "Save Local Configuration")
-button(localConfig, "Load Local Configuration")
-button(localConfig, "Delete Local Configuration")
-combo(localConfig, "Local Config Slot", {"Default", "Slot 2", "Slot 3", "Slot 4"}, "Default")
-label(cloudConfig, "COMMUNITY CONFIGURATIONS")
-textbox(cloudConfig, "Cloud Config Search", "Search by configuration name", "")
-textbox(cloudConfig, "Cloud Config Name", "Configuration name", "")
-button(cloudConfig, "Refresh Cloud Configurations")
-button(cloudConfig, "Publish Configuration")
-button(cloudConfig, "Load Cloud Configuration")
-label(configInfo, "CONFIGURATION NOTES")
-label(configInfo, "Storage actions are exposed as callbacks for an external config provider.")
-label(configInfo, "Cloud publishing must validate the creator username on the server.")
-label(configInfo, "Never trust client-supplied owner data for edit or delete permissions.")
-
--- SETTINGS: appearance and menu preferences.
-local settingsPage = tab("ZENIN | Settings", ICONS.Settings)
-local interface = section(settingsPage, "Interface", "Left")
-local accent = section(settingsPage, "Appearance", "Right")
-local menuControl = section(settingsPage, "Menu Control", "Left")
-local about = section(settingsPage, "About", "Right")
-label(interface, "INTERFACE OPTIONS")
-toggle(interface, "Show Watermark", true)
-toggle(interface, "Show Welcome Splash", true)
-toggle(interface, "Show Tooltips", true)
-toggle(interface, "Animations", true)
-combo(interface, "Animation Style", {"Smooth", "Snappy", "Minimal"}, "Smooth")
-slider(interface, "Animation Speed", 50, 150, 100, 0, "%")
-label(accent, "COLOR CUSTOMIZATION")
-color(accent, "Accent Color", Color3.fromRGB(150, 42, 42))
-combo(accent, "Theme Preset", {"Dark Red", "Crimson", "Graphite", "Midnight"}, "Dark Red")
-toggle(accent, "Use Custom Accent", false)
-label(menuControl, "MENU BEHAVIOR")
-keybind(menuControl, "Menu Toggle", "Toggle", "RightShift")
-toggle(menuControl, "Unlock Cursor When Open", true)
-toggle(menuControl, "Restore Cursor When Closed", true)
-toggle(menuControl, "Remember Last Tab", true)
-label(about, "ZENIN UI")
-label(about, "Public interface package")
-label(about, "Version " .. ZENIN.Version)
-label(about, "Built for the documented SynUI Lua API")
-label(about, "Controls are exposed through ZENIN.Get, ZENIN.Set and ZENIN.On")
-
-ZENIN.Ready = true
-
-if type(client) == "table" and type(client.log) == "function" then
-    pcall(client.log, string.format("[ZENIN] interface %s initialized (%d controls)", ZENIN.Version, (function()
-        local count = 0
-        for _ in pairs(ZENIN.Elements) do count = count + 1 end
-        return count
-    end)()))
-end
-
-return ZENIN
+print(string.format("[ZENIN] Test interface loaded (%d controls)", (function()
+    local count = 0
+    for _ in pairs(Values) do count = count + 1 end
+    return count
+end)()))
