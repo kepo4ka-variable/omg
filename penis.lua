@@ -1,4 +1,4 @@
-local VERSION = "6.7"
+local VERSION = "8.1"
 local ICON = "rbxassetid://10734975692"
 local SPLASH_AVATAR = "rbxassetid://78631036205622"
 local SPLASH_AVATAR_THUMB = "rbxthumb://type=Asset&id=78631036205622&w=420&h=420"
@@ -2085,7 +2085,6 @@ local SUBTAB_MAP = {
         ["Ragebot"] = "Aimbot",
         ["Weapon configs"] = "Weapons",
         ["Overrides"] = "Overrides",
-        ["Boost"] = "Boost",
         ["Auto Stop"] = "Auto Stop",
         ["Exploits"] = "Exploits",
     },
@@ -2525,25 +2524,34 @@ local function normalizeKeyName(name)
     return s
 end
 
+local KEYC, NORMC = {}, {}
+local UIS_CACHE
+local function normKey(name)
+    if type(name) ~= "string" then return nil end
+    local n = NORMC[name]
+    if n == nil then n = normalizeKeyName(name) or false; NORMC[name] = n end
+    return n or nil
+end
+local function uisDown(code) return UIS_CACHE:IsKeyDown(code) end
+local function keyCodeOf(name) return Enum.KeyCode[name] end
 local function keyDown(key)
-    local norm = normalizeKeyName(key)
+    local norm = normKey(key)
     if not norm then return false end
-
-    local candidates = { norm, string.lower(norm), string.upper(norm) }
-    for i = 1, #candidates do
-        local k = candidates[i]
-        local ok, down = pcall(input.is_key_down, k)
-        if ok and down == true then return true end
+    local e = KEYC[norm]
+    if not e then
+        local ok, code = pcall(keyCodeOf, norm)
+        e = { low = string.lower(norm), code = ok and code or nil }
+        KEYC[norm] = e
     end
-
-    local okCode, enumCode = pcall(function() return Enum.KeyCode[norm] end)
-    if okCode and enumCode then
-        local okU, isDown = pcall(function()
-            return game:GetService("UserInputService"):IsKeyDown(enumCode)
-        end)
-        if okU and isDown == true then return true end
+    local ok, down = pcall(input.is_key_down, norm)
+    if ok and down == true then return true end
+    if e.code then
+        if not UIS_CACHE then UIS_CACHE = game:GetService("UserInputService") end
+        local okU, isDown = pcall(uisDown, e.code)
+        return okU and isDown == true
     end
-    return false
+    ok, down = pcall(input.is_key_down, e.low)
+    return ok and down == true
 end
 
 local function typingNow()
@@ -2625,7 +2633,14 @@ local function evalBindRecoded(key, blocked)
     local rawState, parsedKey, parsedMode = nil, nil, nil
     if h then
         local ok, value = pcall(h.get, h)
-        if ok then rawState, parsedKey, parsedMode = extractBindPayload(value) end
+        if ok then
+            if type(value) == "table" and type(value.key) == "string" and type(value.mode) == "string"
+                and value.state == nil and value.active == nil then
+                parsedKey, parsedMode = normKey(value.key), value.mode
+            else
+                rawState, parsedKey, parsedMode = extractBindPayload(value)
+            end
+        end
     end
 
     local mode = parsedMode or rt.mode or meta.mode or "Hold"
@@ -2660,13 +2675,9 @@ local function evalBindRecoded(key, blocked)
     local released = (not active) and rt.prevActive
     rt.prevActive = active
 
-    BIND_EVENTS[key] = {
-        active = active,
-        pressed = pressed,
-        released = released,
-        mode = mode,
-        key = keyName or "",
-    }
+    local ev = BIND_EVENTS[key]
+    if not ev then ev = {}; BIND_EVENTS[key] = ev end
+    ev.active, ev.pressed, ev.released, ev.mode, ev.key = active, pressed, released, mode, keyName or ""
     return active
 end
 
@@ -2692,7 +2703,6 @@ local tRage = GIDUI.menu.new_tab("gid | Aimbot", ICON)
 local sRage = tRage:new_section("Ragebot", "Left")
 local sWeap = tRage:new_section("Weapon configs", "Right")
 local sOv = tRage:new_section("Overrides", "Left")
-local sBoost = tRage:new_section("Boost", "Right")
 local sStop = tRage:new_section("Auto Stop", "Left")
 local sExp = tRage:new_section("Exploits", "Left")
 
@@ -2733,14 +2743,11 @@ add("ov_dmg", sOv:new_slider("Override min damage", 1, 100, 10, 0, " HP"))
 addKb("k_baim", sOv:new_keybind("Force baim", "Toggle", "B"), "Toggle", "B")
 addKb("k_safe", sOv:new_keybind("Force safe point", "Toggle", "N"), "Toggle", "N")
 
-addKb("k_boost", sBoost:new_keybind("Boost (hold)", "Hold", "V"), "Hold", "V")
-add("boost_dmg", sBoost:new_slider("Boost min damage", 1, 100, 10, 0, " HP"))
-add("boost_hc", sBoost:new_slider("Boost hitchance", 1, 100, 20, 0, "%"))
-add("boost_hb", sBoost:new_combobox("Boost hitboxes", { "Head + Body", "Head Only", "Body Only", "All" }, "Head + Body"))
-add("boost_dt", sBoost:new_toggle("Flush DT on boost press", false))
 add("autostop", sStop:new_toggle("Auto stop", true))
 add("stop_crouch", sStop:new_toggle("Crouch while stopping", false))
-add("stop_style", sStop:new_combobox("Auto stop style", { "Both", "Brake", "Keys" }, "Both"))
+add("stop_mode", sStop:new_combobox("Stop method", { "Hard", "Brake", "Keys" }, "Hard"))
+add("stop_max", sStop:new_slider("Max time held without a shot", 5, 40, 15, 0, " x0.1s"))
+add("stop_release", sStop:new_slider("Free movement after a shot", 0, 100, 35, 0, " x10ms"))
 
 add("lc_break", sExp:new_toggle("Break lag-comp when peeking (auto teleport)", true))
 add("lc_speed", sExp:new_slider("Min speed to teleport", 5, 60, 14, 0, ""))
@@ -2821,7 +2828,11 @@ add("res_predict", sRes:new_toggle("Predict periodic jitter flips", true))
 add("res_learn", sRes:new_toggle("Learn angles from hits / misses", true))
 
 add("re_on", sResExp:new_toggle("Enable resolver exploit", true))
-add("re_phase_shift", sResExp:new_slider("RTT phase lead ticks", 0, 24, 6, 0, "t"))
+add("re_lead_trim", sResExp:new_slider("Lead trim (added to ping)", -8, 8, 0, 0, "t"))
+add("re_leak", sResExp:new_toggle("LEAK resolver: read the real angle (self-calibrated)", true))
+add("re_bracket", sResExp:new_toggle("DT bracket: second shot on the opposite side", true))
+add("re_gate", sResExp:new_toggle("Phase lock: hold fire on jitter flip ticks", true))
+add("re_gate_margin", sResExp:new_slider("Phase lock margin", 1, 3, 1, 0, "t"))
 add("re_desync_poke", sResExp:new_toggle("Desync-window side inversion", true))
 add("re_lby_snap", sResExp:new_toggle("LBY/desync delta snap", true))
 add("re_lc_rewind", sResExp:new_toggle("Lagcomp backtrack exploit", true))
@@ -2878,7 +2889,8 @@ local prevBind = {}
 local INV_CYCLE = { 90, 180, -90, 180 }
 local S = {
     tc = 0, poll = -99, enemN = 0, group = nil, customRes = false,
-    rageSig = nil, rageState = nil, resSig = nil, lastBoost = false,
+    rageSig = nil, rageState = nil, resSig = nil, pingT = -99, rageRetry = 0,
+    selSent = nil, baimSent = nil, safeSent = nil, btAny = false, btSent = nil,
     ctSig = nil, hsSig = nil, klSig = nil,
     aaActive = false, aaFull = 0, modSig = nil, extOn = false, lastTp = false,
     invActive = false, invStep = 0, invYaw = nil, lastInvYaw = nil,
@@ -2919,6 +2931,8 @@ local function newState()
         baimMiss = false, bodyLethal = false, wb = false, air = false, cls = 1,
         lcBoostUntil = 0, hist = {}, bruteIdx = 1, conf = 0.5, hitStreak = 0,
         forced = false, preferCustom = 0, nativeSide = 0, choked = 0,
+        prevSide = 0, curSide = 0, sideH = { [1] = 0, [-1] = 0 }, sideM = { [1] = 0, [-1] = 0 },
+        lastMissA = nil, gated = nil, gateRun = 0, pickSig = nil, pickT = 0,
         -- Beta-Bayesian evidence per candidate angle; neutral prior is Beta(1, 1).
         bayes = {},
     }
@@ -3007,14 +3021,7 @@ local function listForMask(mask)
     return l
 end
 
-local function hitboxMask(boost)
-    if boost then
-        local m = C.boost_hb
-        if m == "Head Only" then return 1 end
-        if m == "Body Only" then return 6 end
-        if m == "All" then return 31 end
-        return 7
-    end
+local function hitboxMask()
     local mask = 0
     if C.hb_head then mask = mask + 1 end
     if C.hb_chest then mask = mask + 2 end
@@ -3028,25 +3035,24 @@ local function computeBase()
     local g = S.group or "Other"
     local k = GK[g]
     local dmg, hc = C[k.dmg], C[k.hc]
-    local pingMs = getPingMs()
-    S.pingMs = pingMs
+    if S.tc - S.pingT >= 32 then S.pingT = S.tc; S.pingMs = getPingMs() end
+    local pingMs = S.pingMs
     if pingMs > 140 then hc = hc + 4 elseif pingMs > 100 then hc = hc + 2 end
     if C.hc_auto then hc = hc + HCB.bump end
     local ns = C.nospread and server.nospread == true
     if ns then hc = 1 end
     if K("k_mindmg") then dmg = C.ov_dmg end
-    local boost = K("k_boost")
-    if boost then dmg, hc = C.boost_dmg, C.boost_hc; if ns then hc = 1 end end
     hc = clamp(round(hc), 1, 100)
     S.hcNeed = hc
-    return clamp(round(dmg), 1, 100), hc, boost
+    S.minDmg = clamp(round(dmg), 1, 100)
+    return clamp(round(dmg), 1, 100), hc
 end
 
 local function applyGlobalRage(dmg, hc, mask)
     local mp = C.mp_on and 1 or 0
     local scale = clamp(C.mp_scale or 90, 20, 100)
     local sig = (((scale * 2 + mp) * 32 + mask) * 128 + hc) * 128 + dmg
-    if sig == S.rageSig then return end
+    if sig == S.rageSig and (S.rageRetry == 0 or S.tc < S.rageRetry) then return end
     local list = listForMask(mask)
     local sc = scale / 100
     local applied = true
@@ -3061,7 +3067,8 @@ local function applyGlobalRage(dmg, hc, mask)
             pcall(rage.set_hitbox_config, list[i], { min_damage = dmg, hitchance = hc, multipoint = mp == 1 })
         end
     end
-    S.rageSig = applied and sig or nil
+    S.rageSig = sig
+    S.rageRetry = applied and 0 or (S.tc + 64)
 end
 
 local function maskHas(m, bit) return math.floor(m / bit) % 2 == 1 end
@@ -3078,27 +3085,35 @@ local function policyMask(st, wantBaim)
     return m
 end
 
+local BT = setmetatable({}, { __mode = "k" })
 local function setBacktrackFor(plr, enabled)
     local on = enabled == true
+    if on then S.btAny = true end
+    if plr ~= nil and BT[plr] ~= on then BT[plr] = on; P("set", plr, "Backtrack", on) end
+end
+local function commitBacktrack()
+    local on = S.btAny
+    if S.btSent == on or (S.btSent == nil and not on) then return end
+    S.btSent = on
     if type(SetBacktrackEnabled) == "function" then pcall(SetBacktrackEnabled, on) end
     R("set_backtrack_enabled", on)
-    if plr ~= nil then P("set", plr, "Backtrack", on) end
 end
 
 local function perPlayerRage(plr, slot, st, baseDmg, tickN, now, globalMask)
     local hp = tonumber(try("hp", entity.get_player_health, plr)) or 100
-    local off = type(slot) == "number" and slot or 0
+    local off = type(slot) == "number" and slot or (st.cls or 0)
     if (tickN + off) % 4 == 0 then
         local okG, gr = pcall(movement.is_grounded, plr)
         st.air = okG and gr == false
         local okSpeed, enemySpeed = pcall(movement.get_speed, plr)
         local moving = okSpeed and type(enemySpeed) == "number" and enemySpeed > 5
         st.cls = st.air and 3 or (moving and 2 or 1)
-        if D.eye and (C.lethal_baim or C.wb_on or C.prio_lethal) then
+        if D.eye and (C.lethal_baim or C.wb_on or C.prio_lethal or C.autostop) then
             local okH, hd, hw = pcall(rage.get_damage, D.eye, plr, "head")
             local okB, bd, bw = pcall(rage.get_damage, D.eye, plr, "chest")
             hd, bd = (okH and type(hd) == "number") and hd or 0, (okB and type(bd) == "number") and bd or 0
             st.bodyLethal = bd >= hp
+            st.best = math.max(hd, bd)
             st.wb = (hd >= bd) and (hd > 0 and hw == true) or (bd > 0 and bw == true)
         end
     end
@@ -3174,23 +3189,26 @@ local function fallbackUnbanned(st, list)
 end
 local function trackSide(st, tickN, d)
     local side = (d > 6) and 1 or ((d < -6) and -1 or 0)
-    st.hist[#st.hist + 1] = { t = tickN, d = d, side = side }
-    if #st.hist > 32 then table.remove(st.hist, 1) end
+    st.prevSide, st.curSide = st.curSide, side
+    local fl = st.flips
     if side ~= 0 then
-        if st.lastSide ~= 0 and side ~= st.lastSide then st.flips[#st.flips + 1] = tickN; st.lastFlipTick = tickN end
+        if st.lastSide ~= 0 and side ~= st.lastSide then fl[#fl + 1] = tickN; st.lastFlipTick = tickN end
         st.lastSide = side
     end
-    while st.flips[1] and tickN - st.flips[1] > 64 do table.remove(st.flips, 1) end
-    local n = #st.flips; st.jitter = n >= 4; st.periodic = false
+    while fl[1] and tickN - fl[1] > 64 do table.remove(fl, 1) end
+    local n = #fl; st.jitter = n >= 4; st.periodic = false
     if n >= 4 then
-        local sum, mn, mx = 0, math.huge, 0
-        for i = 2, n do local g = st.flips[i] - st.flips[i - 1]; sum = sum + g; if g < mn then mn = g end; if g > mx then mx = g end end
-        if mx - mn <= 1 then st.periodic = true; st.period = sum / (n - 1) end
+        local mn, mx = math.huge, 0
+        for i = 2, n do local g = fl[i] - fl[i - 1]; if g < mn then mn = g end; if g > mx then mx = g end end
+        if mx - mn <= 1 then st.periodic = true; st.period = (fl[n] - fl[1]) / (n - 1) end
     end
+end
+local function leadTicks()
+    return clamp(round((S.pingMs or 75) / 1000 * 64) + (C.re_lead_trim or 0), 0, 32)
 end
 local function predictSide(st, tickN)
     if not st.periodic or st.period < 1 or st.lastSide == 0 then return nil end
-    local lead = C.re_on and (C.re_phase_shift or 6) or clamp(round((S.pingMs or 75) / 1000 * 64), 0, 24)
+    local lead = leadTicks()
     local nf = math.max(0, math.floor((tickN + lead - st.lastFlipTick) / st.period + 1e-6))
     return (nf % 2 == 0) and st.lastSide or -st.lastSide
 end
@@ -3200,39 +3218,68 @@ local function updateConf(st)
     if st.forced and st.cur ~= nil and (st.sc[banKey(st, st.cur)] or 0) > 1 then c = c + 0.15 end
     st.conf = clamp(c, 0, 1)
 end
-local function exploitAngle(st, tickN, now)
-    local d = st.d or 58
-    local side = d >= 0 and 1 or -1
-    local mag = clamp(math.abs(d), 24, 86)
-    local pred = C.res_predict and predictSide(st, tickN) or nil
-    if pred then side = pred end
-    if C.re_desync_poke and (st.choked > 0 or st.misses >= 1) and st.misses % 2 == 1 then side = -side end
-    if C.re_lby_snap and math.abs(st.lbyDelta or 0) > 25 then
-        local lbySide = (st.lbyDelta >= 0) and 1 or -1
-        side = (st.misses >= 2) and -lbySide or lbySide
-        mag = clamp(math.max(mag, math.abs(st.lbyDelta) * 0.75), 29, 86)
-    end
-    if C.re_lc_rewind and now < (st.lcBoostUntil or 0) then mag = 86; side = -side end
-    return fallbackUnbanned(st, { side * mag, -side * mag, side * 58, -side * 58, side * 86, -side * 86, 0 })
+-- One scorer for Smart / Adaptive / Exploit-Phase. The exploits are score
+-- bonuses, so hit/miss learning stays active in every mode.
+local function recordSide(st, a, hit)
+    if a == nil or a == 0 then return end
+    local h, m = st.sideH, st.sideM
+    h[1], h[-1], m[1], m[-1] = h[1] * 0.92, h[-1] * 0.92, m[1] * 0.92, m[-1] * 0.92
+    local side = a > 0 and 1 or -1
+    if hit then h[side] = h[side] + 1 else m[side] = m[side] + 1 end
+    st.pickSig = nil
 end
 local function smartPick(st, tickN, now)
-    if C.res_mode == "Exploit-Phase" and C.re_on then return exploitAngle(st, tickN, now) end
     local d = st.d or 58; local side = d >= 0 and 1 or -1
     local pred = C.res_predict and predictSide(st, tickN) or nil
     if pred then side = pred end
-    local mag = clamp(math.abs(d), 18, 86); local n = 0
-    n = n + 1; CANDS[n] = side * mag; n = n + 1; CANDS[n] = -side * mag
-    for i = 1, #SMART_MAGS do local m = SMART_MAGS[i]; n = n + 1; CANDS[n] = side * m; n = n + 1; CANDS[n] = -side * m end
+    local mag = clamp(math.abs(d), 18, 86)
+    local exp = C.re_on and C.res_mode == "Exploit-Phase"
+    local lby = st.lbyDelta or 0
+    local lbySide, lbyMag = 0, 0
+    if exp and C.re_lby_snap and math.abs(lby) > 25 then
+        lbySide = lby >= 0 and 1 or -1
+        if st.misses >= 2 then lbySide = -lbySide end
+        lbyMag = clamp(math.abs(lby) * 0.75, 29, 86)
+    end
+    local boost = exp and C.re_lc_rewind and now < (st.lcBoostUntil or 0)
+    local poke = 0
+    if exp and C.re_desync_poke and st.misses >= 1 and st.lastMissA and st.lastMissA ~= 0 then
+        poke = st.lastMissA > 0 and -1 or 1
+    end
+
+    -- Recompute only when something relevant changed (or every 4 ticks).
+    local sig = side * (round(mag / 4) + 1) * 1000 + lbySide * round(lbyMag / 8) * 100000
+        + st.misses + st.cls * 40 + (boost and 20 or 0) + st.nativeSide * 7000000
+    if sig == st.pickSig and st.cur ~= nil and tickN - st.pickT < 4 and not isBanned(st, st.cur) then return st.cur end
+    st.pickSig, st.pickT = sig, tickN
+
+    local n = 2
+    CANDS[1], CANDS[2] = side * mag, -side * mag
+    for i = 1, #SMART_MAGS do local v = SMART_MAGS[i]; CANDS[n + 1], CANDS[n + 2] = side * v, -side * v; n = n + 2 end
     n = n + 1; CANDS[n] = 0
+    if lbySide ~= 0 then n = n + 1; CANDS[n] = lbySide * lbyMag end
+
+    local curQ = st.cur and qa(st.cur) or nil
+    local sideH, sideM = st.sideH, st.sideM
+    local bias1 = ((sideH[1] + 0.5) / (sideH[1] + sideM[1] + 1) - 0.5) * 1.6
+    local bias2 = ((sideH[-1] + 0.5) / (sideH[-1] + sideM[-1] + 1) - 0.5) * 1.6
     local best, bestSc = nil, -math.huge
     for i = 1, n do
         local a = CANDS[i]
         if not isBanned(st, a) then
             local sgn = (a > 0) and 1 or ((a < 0) and -1 or 0)
             local sc = (sgn == side and 1.0 or 0) + (math.abs(a - side * mag) <= 6 and 0.8 or 0)
-                + (sgn ~= 0 and sgn == st.nativeSide and 0.35 or 0) + ((st.lbyDelta or 0) * a > 0 and 0.2 or 0)
+                + (sgn ~= 0 and sgn == st.nativeSide and 0.35 or 0) + (lby * a > 0 and 0.2 or 0)
                 + (a == 0 and ((mag < 22) and 0.6 or -0.4) or 0) + (st.sc[banKey(st, a)] or 0)
                 + bayesScore(st, a) - math.abs(math.abs(a) - mag) * 0.004
+            if sgn == 1 then sc = sc + bias1 elseif sgn == -1 then sc = sc + bias2 end
+            if lbySide ~= 0 then
+                if sgn == lbySide then sc = sc + 0.5 end
+                if math.abs(a - lbySide * lbyMag) <= 6 then sc = sc + 0.5 end
+            end
+            if poke ~= 0 and sgn == poke then sc = sc + 0.5 end
+            if boost and math.abs(a) >= 80 then sc = sc + 0.6 end
+            if curQ and qa(a) == curQ then sc = sc + 0.12 end
             if sc > bestSc then best, bestSc = a, sc end
         end
     end
@@ -3257,12 +3304,138 @@ local function pickAngle(st, mode, now)
         local lbySide = (st.lbyDelta ~= 0) and (st.lbyDelta >= 0 and 1 or -1) or s
         return fallbackUnbanned(st, { lbySide * lbyMag, -lbySide * lbyMag, lbySide * 58, 0 })
     elseif mode == "Lagcomp-Shift" then
-        local prev = st.hist[#st.hist - 1]
-        local histSide = (prev and prev.side ~= 0) and -prev.side or -s
+        local histSide = (st.prevSide ~= 0) and -st.prevSide or -s
         return fallbackUnbanned(st, { histSide * ((now < st.lcBoostUntil) and 86 or mag), histSide * 58, -histSide * 58, 0 })
     end
     if st.jitter and st.misses % 2 == 1 then s = -s end
     return fallbackUnbanned(st, { s * mag, -s * mag, s * 58, -s * 58, s * 29, -s * 29, 0, s * 86, -s * 86 })
+end
+
+-- Exploit: do not let the ragebot fire on the ticks where a periodic jitter is
+-- about to flip by the time the shot lands. Never holds more than 3 ticks.
+local function phaseGate(plr, st, tickN)
+    local want = false
+    if C.re_on and C.re_gate and st.periodic and st.lastFlipTick > 0 then
+        local p = round(st.period)
+        local margin = math.min(C.re_gate_margin or 1, math.floor((p - 2) / 2))
+        if p >= 4 and margin >= 1 then
+            local ph = (tickN + leadTicks() - st.lastFlipTick) % p
+            want = ph < margin or ph > p - margin
+        end
+    end
+    if want then st.gateRun = st.gateRun + 1; if st.gateRun > 3 then want = false end else st.gateRun = 0 end
+    if want ~= (st.gated == true) and P("set", plr, "Whitelist", want) then st.gated = want end
+end
+
+-- ==========================================
+-- LEAK RESOLVER
+-- Every player runs the same engine, and the same readers work on enemies and on
+-- ourselves. For ourselves the true offset is known (aa.get_info), so we test
+-- every reader against it. A reader that follows our real side while we desync is
+-- leaking it, and we read the same thing from enemies. Shots then verify it.
+-- ==========================================
+local LEAK = { ch = {}, active = nil, calUntil = 0, stable = 0, lastSign = 0, announced = nil }
+
+local function yawDiff(a, b) if a and b then return wrap180(a - b) end return nil end
+local function lateral(plr, eye, part)
+    local okA, a = pcall(entity.get_player_hitbox_position, plr, part)
+    local okB, b = pcall(entity.get_player_hitbox_position, plr, "pelvis")
+    if not (okA and okB and typeof(a) == "Vector3" and typeof(b) == "Vector3") then return nil end
+    local r = math.rad(eye)
+    return (a.X - b.X) * math.cos(r) - (a.Z - b.Z) * math.sin(r)
+end
+local function prop(plr, name)
+    local ok, v = pcall(entity.get_prop, plr, name)
+    return ok and tonumber(v) or nil
+end
+local function call1(fn, plr)
+    local ok, v = pcall(fn, plr)
+    return ok and tonumber(v) or nil
+end
+
+-- min = smallest reading that still carries a sign
+local READERS = {
+    { name = "resolved_yaw", min = 4, get = function(p, a, eye) return yawDiff(prop(p, "resolved_yaw"), eye) end },
+    { name = "goal_feet_yaw", min = 4, get = function(p, a, eye) return yawDiff(tonumber(a.goal_feet_yaw), eye) end },
+    { name = "lby", min = 4, get = function(p, a, eye) return yawDiff(tonumber(a.lby), eye) end },
+    { name = "torso_yaw", min = 4, get = function(p, a, eye) return yawDiff(tonumber(a.torso_yaw), eye) end },
+    { name = "anim_desync", min = 4, get = function(p, a) return tonumber(a.desync) end },
+    { name = "body_twist", min = 4, get = function(p) return call1(entity.get_player_twist_deg, p) end },
+    { name = "lby_deg", min = 4, get = function(p, a, eye) return yawDiff(call1(entity.get_player_lby_deg, p), eye) end },
+    { name = "head_hitbox", min = 0.04, get = function(p, a, eye) return lateral(p, eye, "head") end },
+    { name = "chest_hitbox", min = 0.04, get = function(p, a, eye) return lateral(p, eye, "chest") end },
+}
+local function channel(i)
+    local c = LEAK.ch[i]
+    if not c then c = { corr = 0, n = 0, pos = 0, neg = 0, sumT = 0, sumX = 0, hits = 0, misses = 0 }; LEAK.ch[i] = c end
+    return c
+end
+local function usable(c)
+    return c.n >= 40 and c.pos >= 10 and c.neg >= 10 and math.abs(c.corr) >= 0.8 and c.misses - c.hits < 4
+end
+
+local function pickLeak()
+    local best, bestScore = nil, 0
+    for i = 1, #READERS do
+        local c = LEAK.ch[i]
+        if c and usable(c) then
+            local score = math.abs(c.corr) + (c.hits + 1) / (c.hits + c.misses + 2)
+            if score > bestScore then best, bestScore = i, score end
+        end
+    end
+    LEAK.active = best
+    if best and LEAK.announced ~= best then
+        LEAK.announced = best
+        toast("LEAK FOUND", READERS[best].name .. " shows the real angle", 3)
+    end
+end
+
+local function leakSample(me, tickN)
+    local okI, info = pcall(aa.get_info)
+    if not okI or type(info) ~= "table" then return end
+    local real, fake = tonumber(info.real_yaw), tonumber(info.fake_yaw)
+    if not (real and fake) then return end
+    local truth = wrap180(real - fake)
+    if math.abs(truth) < 15 then LEAK.stable = 0; return end
+    local sgn = truth > 0 and 1 or -1
+    if sgn ~= LEAK.lastSign then LEAK.lastSign, LEAK.stable = sgn, 0; return end
+    LEAK.stable = LEAK.stable + 1
+    if LEAK.stable < 2 or tickN % 2 ~= 0 then return end
+    local okA, anim = pcall(entity.get_anim_state, me)
+    if not okA or type(anim) ~= "table" then return end
+    local eye = tonumber(anim.eye_angles_y) or fake
+    for i = 1, #READERS do
+        local r = READERS[i]
+        local x = r.get(me, anim, eye)
+        if x and x == x then
+            local c = channel(i)
+            local obs = (math.abs(x) >= r.min) and (x > 0 and 1 or -1) or 0
+            c.n = math.min(c.n + 1, 1000)
+            c.corr = c.corr + (obs * sgn - c.corr) / math.min(c.n, 60)
+            if sgn > 0 then c.pos = math.min(c.pos + 1, 1000) else c.neg = math.min(c.neg + 1, 1000) end
+            if obs ~= 0 then c.sumT, c.sumX = c.sumT * 0.98 + math.abs(truth), c.sumX * 0.98 + math.abs(x) end
+        end
+    end
+    LEAK.samples = (LEAK.samples or 0) + 1
+    if LEAK.samples % 8 == 0 then pickLeak() end
+end
+
+local function leakEstimate(plr, anim)
+    local i = LEAK.active
+    if not i or not anim then return nil end
+    local r, c = READERS[i], LEAK.ch[i]
+    local x = r.get(plr, anim, tonumber(anim.eye_angles_y) or 0)
+    if not x or math.abs(x) < r.min or c.sumX <= 0 then return nil end
+    local mag = clamp(math.abs(x) * c.sumT / c.sumX, 18, 86)
+    return ((x > 0) == (c.corr > 0)) and mag or -mag
+end
+
+local function leakResult(shot, hit)
+    local i = shot and shot.leak
+    if not i then return end
+    local c = channel(i)
+    if hit then c.hits = c.hits + 1 else c.misses = c.misses + 1 end
+    pickLeak()
 end
 
 local function resolveEnemy(plr, st, tickN, now)
@@ -3281,6 +3454,7 @@ local function resolveEnemy(plr, st, tickN, now)
         if okN and type(info) == "table" then st.nativeSide = tonumber(info.side) or 0 end
     end
     updateConf(st)
+    phaseGate(plr, st, tickN)
     local mode = C.res_mode
     local lk = st.locks[st.cls]
     local lockOk = C.res_lock and mode ~= "Brute-force" and mode ~= "Opposite" and lk ~= nil
@@ -3290,13 +3464,20 @@ local function resolveEnemy(plr, st, tickN, now)
         want = lockOk or st.misses >= 1 or now < (st.preferCustom or 0)
             or (C.res_predict and st.jitter and st.periodic) or (mode == "Exploit-Phase" and C.re_on)
     end
-    if not want then
+    local leak = nil
+    if C.re_leak and LEAK.active and okA then
+        leak = leakEstimate(plr, anim)
+        if leak and isBanned(st, leak) then leak = nil end
+    end
+    st.leakUsed = leak and LEAK.active or nil
+    local bracket = st.bracketUntil and tickN < st.bracketUntil
+    if not (want or leak or bracket) then
         if st.forced and P("set", plr, "Force body yaw", false) then
             st.forced, st.applied, st.cur = false, nil, nil
         end
         return
     end
-    local angle = lockOk and lk.a or ((mode == "Smart" or mode == "Adaptive" or mode == "Exploit-Phase") and smartPick(st, tickN, now) or pickAngle(st, mode, now))
+    local angle = (bracket and st.bracketA) or leak or (lockOk and lk.a) or ((mode == "Smart" or mode == "Adaptive" or mode == "Exploit-Phase") and smartPick(st, tickN, now) or pickAngle(st, mode, now))
     st.cur = angle
     if not st.forced and P("set", plr, "Force body yaw", true) then
         st.forced, st.applied = true, nil
@@ -3451,7 +3632,7 @@ local function aaTick(lpl, tickN, now)
     if defensive then AA_DIAG.defensiveTicks = AA_DIAG.defensiveTicks + 1 end
     if typeof(headPos) ~= "Vector3" then headPos = D.eye end
     local mode = C.inv_mode
-    local needScan = headPos and tickN % 2 == 0 and (mode == "Adaptive" or mode == "Freestand" or C.def_auto or C.lc_break or C.res_mode == "Freestanding")
+    local needScan = headPos and tickN % 4 == 0 and (mode == "Adaptive" or mode == "Freestand" or C.def_auto or C.lc_break or C.res_mode == "Freestanding")
     if S.enemN == 0 then D.exposed = false elseif needScan then scanEnemies(headPos, mode == "Freestand" or C.res_mode == "Freestanding") end
     local hot = D.exposed or (now - D.exposedAt) < 0.35
     if hot and not D.wasHot then D.nextFlip = 0 end; D.wasHot = hot
@@ -3477,6 +3658,7 @@ local function aaTick(lpl, tickN, now)
     if msig ~= S.modSig then S.modSig = msig; setModifier(mod) end
     if C.ds_on then
         local inv, lim = desyncDecide(now, tickN, sk, hot, flick)
+        if now < LEAK.calUntil then inv, lim = math.floor(tickN / 16) % 2 == 0, 58 end
         apA("override_body_yaw", true); apA("override_inverter", inv); AA_DIAG.lastDesyncSide = inv and "inverted" or "normal"
         apA("override_desync_limits", lim, lim)
     else apA("override_body_yaw", false) end
@@ -3496,30 +3678,115 @@ local function setCrouch(on)
     if on == S.crouch then return end; S.crouch = on
     pcall(function() VIM:SendKeyEvent(on, Enum.KeyCode.LeftControl, false, game) end)
 end
-local function brakeNow()
-    pcall(function()
-        local root = Players.LocalPlayer and Players.LocalPlayer.Character and Players.LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-        if not root then return end
-        local v = root.AssemblyLinearVelocity
-        if v.X * v.X + v.Z * v.Z < 0.25 then return end
-        root.AssemblyLinearVelocity = Vector3.new(v.X * 0.12, v.Y, v.Z * 0.12)
-    end)
+
+local AS = { want = false, since = nil, holdUntil = 0, coolUntil = 0, ready = true, shootable = false, hum = nil, walk = nil }
+
+local function localCharacter()
+    local lp = Players.LocalPlayer
+    return lp and lp.Character
 end
-local function autoStopTick()
-    local want = false
-    if C.autostop and C.rage_on and D.target and not typingNow() then
-        local okG, grounded = pcall(movement.is_grounded)
-        if okG and grounded ~= false then
-            local okH, th = pcall(function() return tonumber(D.target.hitchance) end)
-            if okH and th ~= nil then
-                want = th < math.min(100, (S.hcNeed or 0) + 20)
-            end
+
+local function brakeNow(factor)
+    local char = localCharacter(); if not char then return end
+    local root = char:FindFirstChild("HumanoidRootPart"); if not root then return end
+    local v = root.AssemblyLinearVelocity
+    if v.X * v.X + v.Z * v.Z < 0.04 then return end
+    root.AssemblyLinearVelocity = Vector3.new(v.X * factor, v.Y, v.Z * factor)
+end
+
+local function freezeWalk()
+    local char = localCharacter(); if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid"); if not hum then return end
+    if AS.hum ~= hum then AS.hum, AS.walk = hum, nil end
+    local ws = hum.WalkSpeed
+    if ws > 0 then AS.walk = ws; hum.WalkSpeed = 0 end
+end
+
+local function restoreWalk()
+    local hum, walk = AS.hum, AS.walk
+    AS.walk = nil
+    if hum and walk then pcall(function() if hum.WalkSpeed == 0 then hum.WalkSpeed = walk end end) end
+end
+
+local function autoStopRelease()
+    AS.want, AS.since = false, nil
+    S.stopKeys = false
+    restoreWalk()
+    setCrouch(false)
+end
+
+-- Can the current weapon fire at all? (knife, grenade, empty, reloading -> no stop)
+local function weaponReady()
+    local ok, w = pcall(weapon.get_active)
+    if not ok or type(w) ~= "table" then return true end
+    if w.is_reloading == true then return false end
+    if type(w.ammo) == "number" and w.ammo <= 0 and (tonumber(w.max_ammo) or 0) > 0 then return false end
+    local n = string.lower(tostring(w.name or "") .. " " .. tostring(w.type or ""))
+    return not has(n, "knife", "grenade", "flash", "smoke", "molotov", "decoy", "bomb", "c4", "melee")
+end
+
+-- Is there somebody we could damage right now? Does not depend on rage.get_target,
+-- which stays empty while we are too inaccurate to shoot (i.e. while running).
+local function hasShot(dmg)
+    local need = (S.hcNeed or 0) + 25
+    local tgt = D.target
+    if tgt then
+        local ok, hc = pcall(function() return tonumber(tgt.hitchance) end)
+        return not (ok and hc and hc >= need and need < 100)
+    end
+    for i = 1, S.enemN do
+        local plr = ENEM[i]
+        local st = ST[slotKey(plr)]
+        local best = st and st.best or 0
+        if best > 0 then
+            if best >= dmg then return true end
+            local okHp, hp = pcall(entity.get_player_health, plr)
+            if best >= ((okHp and tonumber(hp)) or dmg) then return true end
         end
     end
-    local style = C.stop_style or "Both"
-    S.stopKeys = want and (style == "Keys" or style == "Both")
-    if want and (style == "Brake" or style == "Both") then brakeNow() end
-    setCrouch(want and C.stop_crouch == true)
+    return false
+end
+
+local function autoStopTick(tickN, now)
+    if not (C.autostop and C.rage_on) or typingNow() then
+        if AS.want or AS.walk then autoStopRelease() end
+        return
+    end
+    local okG, grounded = pcall(movement.is_grounded)
+    if okG and grounded == false then autoStopRelease(); return end
+
+    if tickN % 8 == 1 then AS.ready = weaponReady() end
+    if tickN % 2 == 0 or D.target then AS.shootable = AS.ready and hasShot(S.minDmg or 1) end
+    if AS.shootable then AS.holdUntil = now + 0.18 end
+
+    local want = AS.ready and now < AS.holdUntil and now >= AS.coolUntil
+    if want then
+        AS.since = AS.since or now
+        if now - AS.since > (C.stop_max or 15) / 10 then
+            AS.coolUntil, want = now + 0.6, false
+        end
+    end
+    if not want then
+        if AS.want or AS.walk then autoStopRelease() end
+        return
+    end
+
+    AS.want = true
+    local mode = C.stop_mode or "Hard"
+    S.stopKeys = mode == "Keys"
+    if mode == "Hard" then pcall(freezeWalk); pcall(brakeNow, 0)
+    else
+        restoreWalk()
+        if mode == "Brake" then pcall(brakeNow, 0.12) end
+    end
+    setCrouch(C.stop_crouch == true)
+end
+
+-- After a shot: give movement back for a moment so you can peek and hide.
+local function autoStopShot()
+    local free = (C.stop_release or 35) / 100
+    AS.since = nil
+    if free > 0 then AS.coolUntil = os.clock() + free end
 end
 
 local X = { dtNext = 0, lcLast = -99 }
@@ -3540,37 +3807,21 @@ local function dtAssist(shot)
     X.dtNext = now + 0.6; R("shift_ticks", nil, true)
 end
 
-local M = { keys = {}, strafeSide = false }
+local M = { keys = {} }
 local function setMoveKey(name, on)
-    on = on == true; if M.keys[name] == on then return end; M.keys[name] = on
+    on = on == true; if (M.keys[name] == true) == on then return end; M.keys[name] = on
     local kc = Enum.KeyCode[name]; if kc then pcall(function() VIM:SendKeyEvent(on, kc, false, game) end) end
 end
 local function releaseMoveKeys() for name, down in pairs(M.keys) do if down then setMoveKey(name, false) end end end
-local function movementTick(tickN)
-    if typingNow() then releaseMoveKeys(); return end
-    local okG, grounded = pcall(movement.is_grounded); grounded = okG and grounded == true
-    setMoveKey("Space", C.mv_bhop == true and keyDown("Space") and grounded)
-    if C.mv_strafe == true and okG and not grounded then
-        local okD, mx = pcall(input.get_mouse_delta); local dx = (okD and type(mx) == "number") and mx or 0
-        if math.abs(dx) > 0.15 then M.strafeSide = dx > 0 elseif tickN % 5 == 0 then M.strafeSide = not M.strafeSide end
-        setMoveKey("A", not M.strafeSide); setMoveKey("D", M.strafeSide)
-    elseif not S.stopKeys then setMoveKey("A", false); setMoveKey("D", false) end
-    local circle = K("k_circle")
-    if circle then setMoveKey("W", true); local side = math.floor(tickN / 6) % 2 == 0; setMoveKey("A", side); setMoveKey("D", not side)
-    elseif not S.stopKeys then setMoveKey("W", false) end
-    local stopKeysHeld = keyDown("W") or keyDown("A") or keyDown("S") or keyDown("D")
-    if ((C.mv_faststop == true and not stopKeysHeld) or (S.stopKeys == true and grounded)) and okG and not circle and not (C.mv_strafe and not grounded) then
-        local okV, vel = pcall(movement.get_velocity); local cam = workspace.CurrentCamera
-        if okV and typeof(vel) == "Vector3" and cam then
-            local fl = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
-            local fr = Vector3.new(cam.CFrame.RightVector.X, 0, cam.CFrame.RightVector.Z)
-            if fl.Magnitude > 0 and fr.Magnitude > 0 then
-                fl, fr = fl.Unit, fr.Unit; local f, r = vel:Dot(fl), vel:Dot(fr)
-                setMoveKey("S", f > 2.5); setMoveKey("W", f < -2.5); setMoveKey("A", r > 2.5); setMoveKey("D", r < -2.5)
-                if vel.Magnitude < 2 then releaseMoveKeys() end
-            end
-        end
-    else setMoveKey("S", false); if not circle then setMoveKey("W", false) end end
+-- "Keys" stop method: tap the opposite direction while we still have speed.
+local function movementTick()
+    if not S.stopKeys then releaseMoveKeys(); return end
+    local okV, vel = pcall(movement.get_velocity); local cam = workspace.CurrentCamera
+    if not (okV and typeof(vel) == "Vector3" and cam) then releaseMoveKeys(); return end
+    local look, right = cam.CFrame.LookVector, cam.CFrame.RightVector
+    local f = vel.X * look.X + vel.Z * look.Z
+    local r = vel.X * right.X + vel.Z * right.Z
+    setMoveKey("S", f > 2.5); setMoveKey("W", f < -2.5); setMoveKey("A", r > 2.5); setMoveKey("D", r < -2.5)
 end
 
 local function miscTick()
@@ -3619,7 +3870,7 @@ local function onTick()
 
     local lpl = entity.get_local_player()
     local okA, alive = pcall(entity.is_alive, lpl)
-    if not (okA and alive) then setCrouch(false); releaseMoveKeys(); D.lastHp = nil; return end
+    if not (okA and alive) then autoStopRelease(); releaseMoveKeys(); D.lastHp = nil; return end
 
     local okT, tgt = pcall(rage.get_target); D.target = okT and tgt or nil
     if AIM_DIAG.statusLabel and now - AIM_DIAG.statusUpdated >= 0.25 then
@@ -3633,7 +3884,11 @@ local function onTick()
     local okE, eye = pcall(client.eye_position); D.eye = (okE and typeof(eye) == "Vector3") and eye or nil
 
     local phaseStarted = os.clock()
-    refreshServerInfo(); refreshEnemies()
+    refreshServerInfo()
+    if tickN - (S.enemyRefreshTick or 0) >= 2 then
+        S.enemyRefreshTick = tickN
+        refreshEnemies()
+    end
     profilePhase("scan", phaseStarted)
     if tickN % 8 == 1 or not S.group then S.group = weaponGroup() end
     if S.group ~= HCB.group then HCB.group, HCB.bump, HCB.rate = S.group, 0, 0; S.rageSig = nil end
@@ -3644,17 +3899,19 @@ local function onTick()
             S.rageState = enabled and true or nil
             if enabled then S.rageSig = nil end
         end
-        R("override_target_selection", C.target)
-        local dmg, hc, boost = computeBase(); local gmask = hitboxMask(boost)
+        if S.tc % 64 == 0 then S.selSent, S.baimSent, S.safeSent = nil, nil, nil end
+        if S.selSent ~= C.target then S.selSent = C.target; R("override_target_selection", C.target) end
+        local dmg, hc = computeBase(); local gmask = hitboxMask()
         applyGlobalRage(dmg, hc, gmask)
-        R("override_force_baim", K("k_baim")); R("override_force_safe_point", K("k_safe"))
-        if boost and not S.lastBoost and C.boost_dt then R("shift_ticks") end; S.lastBoost = boost
+        local fb, fs = K("k_baim"), K("k_safe")
+        if S.baimSent ~= fb then S.baimSent = fb; R("override_force_baim", fb) end
+        if S.safeSent ~= fs then S.safeSent = fs; R("override_force_safe_point", fs) end
 
         local mode = C.res_mode
         local rsig = tostring(C.res_on) .. mode .. tostring(C.res_baim)
         if rsig ~= S.resSig then
             S.resSig = rsig; pcall(plist.reset_all)
-            for _, s in pairs(ST) do s.applied, s.forced, s.baimApplied, s.safeApplied, s.mdApplied, s.hbMask, s.prioApplied = nil, nil, nil, nil, nil, nil, nil end
+            for _, s in pairs(ST) do s.applied, s.forced, s.baimApplied, s.safeApplied, s.mdApplied, s.hbMask, s.prioApplied, s.gated = nil, nil, nil, nil, nil, nil, nil, nil end
             R("set_resolver_enabled", C.res_on)
             local nativeMode = (mode == "Brute-force") and "Brute-force" or ((mode == "Freestanding") and "Freestanding" or "Adaptive")
             R("set_resolver_mode", nativeMode)
@@ -3662,28 +3919,32 @@ local function onTick()
         end
         S.customRes = (C.res_on == true)
         phaseStarted = os.clock()
+        S.btAny = false
         for i = 1, S.enemN do
             local plr = ENEM[i]; local slot = slotKey(plr); local st = getST(slot)
             if S.customRes then resolveEnemy(plr, st, tickN, now) end
             perPlayerRage(plr, slot, st, dmg, tickN, now, gmask)
         end
+        commitBacktrack()
         profilePhase("target_logic", phaseStarted)
     elseif S.rageState ~= false then
         local disabled = R("override_enabled", false)
         S.rageState = disabled and false or nil
+        S.selSent, S.baimSent, S.safeSent = nil, nil, nil
         S.customRes = false
         pcall(plist.reset_all)
         S.resSig = nil
     end
 
     phaseStarted = os.clock()
-    aaTick(lpl, tickN, now); exploitTick(tickN, now); autoStopTick(); movementTick(tickN)
+    aaTick(lpl, tickN, now); exploitTick(tickN, now); autoStopTick(tickN, now); movementTick()
+    if C.re_leak and C.aa_on and C.ds_on then leakSample(lpl, tickN) end
     profilePhase("movement_aa", phaseStarted)
     if tickN % 8 == 0 then
         phaseStarted = os.clock(); miscTick(); profilePhase("misc", phaseStarted)
     end
 
-    trackBind("mindmg", K("k_mindmg"), "Min damage override (" .. tostring(C.ov_dmg) .. " HP)")
+    trackBind("mindmg", K("k_mindmg"), "Min damage override")
     trackBind("baim", K("k_baim"), "Force baim")
     trackBind("safe", K("k_safe"), "Force safe point")
     trackBind("tp", K("k_tp"), "Flush / teleport")
@@ -3742,6 +4003,20 @@ events.on_tick(function()
     if not ok then fault("tick", err) end
 end)
 
+local eventLogAt = {}
+local function dumpEvent(tag, e)
+    local now = os.clock()
+    if now - (eventLogAt[tag] or -10) < 1 then return end
+    eventLogAt[tag] = now
+    local text = tostring(e)
+    if type(e) == "table" then
+        local parts = {}
+        for k, v in pairs(e) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end
+        table.sort(parts); text = table.concat(parts, ", ")
+    end
+    pcall(client.error, "[gid][event] " .. tag .. ": " .. text)
+end
+
 local function parseMissKind(e)
     local code = e.code or e.miss_code or e.type_id or e.reason_id
     if type(code) == "number" then
@@ -3758,13 +4033,35 @@ local function parseMissKind(e)
     return "unknown"
 end
 
+-- Exploit: the first shot is out; point the resolver at the mirrored angle so the
+-- DoubleTap follow-up covers the other side.
+local function dtBracket(slot, st, shot, e)
+    if not (C.re_on and C.re_bracket and C.res_on and st and st.forced) then return false end
+    local a = st.applied
+    if not a or math.abs(a) < 12 or S.tc < (st.bracketCd or 0) or st.conf >= 0.85 then return false end
+    local plr = e.player
+    if plr == nil then
+        for i = 1, S.enemN do if slotKey(ENEM[i]) == slot then plr = ENEM[i]; break end end
+    end
+    if plr == nil then return false end
+    local okC, charged = pcall(rage.is_double_tap_charged)
+    if not (okC and charged == true) then return false end
+    st.bracketA, st.bracketUntil, st.bracketCd = -a, S.tc + 6, S.tc + 40
+    shot.bracket = true
+    if P("set", plr, "Override yaw offset", -a) then st.applied, st.leakUsed = -a, nil end
+    local okA, active = pcall(rage.is_double_tap_active)
+    if not (okA and active == true) then R("shift_ticks", nil, true) end
+    return true
+end
+
 local function applyConfirmedHit(slot, shot)
-    stats.hits = stats.hits + 1; AIM_DIAG.hits = AIM_DIAG.hits + 1; AIM_DIAG.last = "hit"; S.rageSig = nil; hcRecord("hit")
+    leakResult(shot, true)
+    stats.hits = stats.hits + 1; AIM_DIAG.hits = AIM_DIAG.hits + 1; AIM_DIAG.last = "hit"; hcRecord("hit")
     if slot ~= nil then
         HURT_ACK[slot] = os.clock(); local st = getST(slot)
         st.misses, st.baimMiss, st.lcBoostUntil = 0, false, 0; st.hitStreak = (st.hitStreak or 0) + 1
         if shot and shot.custom and shot.off ~= nil then
-            if C.res_learn then learn(st, shot.off, 2.0) end
+            if C.res_learn then learn(st, shot.off, 2.0); recordSide(st, shot.off, true) end
             if C.res_lock then st.locks[shot.cls or st.cls] = { a = shot.off, t = os.clock() } end
             st.preferCustom = os.clock() + 25
         end
@@ -3775,9 +4072,9 @@ client.set_event_callback("aim_fire", function(e)
     AIM_DIAG.shots = AIM_DIAG.shots + 1; AIM_DIAG.last = "shot"; AIM_DIAG.lastShotAt = os.clock()
     if type(e) ~= "table" then return end
     local slot = targetSlot(e); local st = slot ~= nil and ST[slot] or nil; local forced = st ~= nil and st.forced == true
-    local shot = { t = os.clock(), hc = tonumber(e.hitchance), custom = forced, off = forced and st.applied or nil, cls = st and st.cls or 1 }
+    local shot = { t = os.clock(), hc = tonumber(e.hitchance), custom = forced, off = forced and st.applied or nil, cls = st and st.cls or 1, leak = forced and st.leakUsed or nil }
     if e.id ~= nil then SHOTS[e.id] = shot end; if slot ~= nil then LASTSHOT[slot] = shot end
-    S.shotN = S.shotN + 1; if S.shotN % 24 == 0 then purgeShots() end; dtAssist(shot)
+    S.shotN = S.shotN + 1; if S.shotN % 24 == 0 then purgeShots() end; if not dtBracket(slot, st, shot, e) then dtAssist(shot) end; autoStopShot()
 end)
 
 local HITGROUP_NAMES = {
@@ -3843,6 +4140,7 @@ client.set_event_callback("player_hurt", function(e)
 
     local shot = slot ~= nil and LASTSHOT[slot] or nil
     if shot then LASTSHOT[slot] = nil end
+    if shot and (shot.bracket or (slot ~= nil and ST[slot] and S.tc < (ST[slot].bracketUntil or 0))) then shot = nil end
     applyConfirmedHit(slot, shot)
     showHitlog(e, slot, damage)
 end)
@@ -3886,9 +4184,10 @@ client.set_event_callback("aim_miss", function(e)
         return
     end
     hcRecord("resolver")
+    leakResult(shot, false)
     if slot ~= nil then
         local st = getST(slot); st.misses = st.misses + 1; st.hitStreak = 0; st.bruteIdx = (st.bruteIdx % #BRUTE_SET) + 1
-        if shot and shot.custom and shot.off ~= nil then banAngle(st, shot.off); if C.res_learn then learn(st, shot.off, -1.3) end; st.locks[shot.cls or st.cls] = nil end
+        if shot and shot.custom and shot.off ~= nil then banAngle(st, shot.off); st.lastMissA = shot.off; if C.res_learn then learn(st, shot.off, -1.3); recordSide(st, shot.off, false) end; st.locks[shot.cls or st.cls] = nil end
         local lim = C.res_baim; if C.res_on and lim > 0 and st.misses >= lim then st.baimMiss = true end
     end
 end)
@@ -4037,17 +4336,25 @@ for key in pairs(cfg) do CFG_KEYS[#CFG_KEYS + 1] = key end
 table.sort(CFG_KEYS)
 for i, key in ipairs(CFG_KEYS) do CFG_INDEX[key] = i end
 
-local function cfgSchema()
+local function cfgSchema(keys)
+    keys = keys or CFG_KEYS
     local sig = 5381
-    for i = 1, #CFG_KEYS do
-        local key = CFG_KEYS[i]
+    for i = 1, #keys do
+        local key = keys[i]
         for j = 1, #key do
             sig = (sig * 33 + string.byte(key, j)) % 65521
         end
         sig = (sig * 33 + 1) % 65521
     end
-    return toBase36(sig), toBase36(#CFG_KEYS)
+    return toBase36(sig), toBase36(#keys)
 end
+
+-- Key list of 6.6.2, so configs and share codes saved by it still load.
+local OLD_KEYS = {}
+for key in string.gmatch("aa_amp aa_mod aa_on aa_pitch aa_speed aa_yaw antibrute auto_baim autostop bad_time baim_air baim_hp boost_dmg boost_dt boost_hb boost_hc ct_mode ct_on ct_speed ct_text def_auto def_cd def_flick dmg_Other dmg_Pistol dmg_Sniper ds_air ds_calm ds_crouch ds_min ds_move ds_on ds_stand dt_assist dt_hc dt_speed ext_mode ext_on ext_pct fl_air fl_crouch fl_limit fl_min fl_mode fl_move fl_on fl_stand fl_var flip_max flip_min fs_flip hb_arms hb_chest hb_head hb_legs hb_pelvis hc_Other hc_Pistol hc_Sniper hc_auto hc_max_bump hs_name hs_on hs_pitch hs_vol inv_mode inv_ticks k_baim k_boost k_invert k_mindmg k_safe k_tp kl_name kl_on ks_on lc_break lc_cd lc_speed lethal_baim lethal_dmg mp_on mp_scale nospread ov_dmg prio_lethal rage_on re_desync_poke re_lby_snap re_lc_rewind re_on re_phase_shift res_baim res_ban_t res_jit res_learn res_lock res_lock_t res_mode res_native_first res_on res_predict res_safe res_strict_hurt smart_hb stop_crouch stop_style target wb_dmg wb_on", "%S+") do OLD_KEYS[#OLD_KEYS + 1] = key end
+
+local V70_KEYS = {}
+for key in string.gmatch("aa_amp aa_mod aa_on aa_pitch aa_speed aa_yaw antibrute auto_baim autostop bad_time baim_air baim_hp ct_mode ct_on ct_speed ct_text def_auto def_cd def_flick dmg_Other dmg_Pistol dmg_Sniper ds_air ds_calm ds_crouch ds_min ds_move ds_on ds_stand dt_assist dt_hc dt_speed ext_mode ext_on ext_pct fl_air fl_crouch fl_limit fl_min fl_mode fl_move fl_on fl_stand fl_var flip_max flip_min fs_flip hb_arms hb_chest hb_head hb_legs hb_pelvis hc_Other hc_Pistol hc_Sniper hc_auto hc_max_bump hs_name hs_on hs_pitch hs_vol inv_mode inv_ticks k_baim k_invert k_mindmg k_safe k_tp kl_name kl_on ks_on lc_break lc_cd lc_speed lethal_baim lethal_dmg mp_on mp_scale nospread ov_dmg prio_lethal rage_on re_desync_poke re_gate re_gate_margin re_lby_snap re_lc_rewind re_lead_trim re_on res_baim res_ban_t res_jit res_learn res_lock res_lock_t res_mode res_native_first res_on res_predict res_safe res_strict_hurt smart_hb stop_crouch stop_max stop_mode stop_release target wb_dmg wb_on", "%S+") do V70_KEYS[#V70_KEYS + 1] = key end
 
 local function encodeCfgValue(v)
     local t = type(v)
@@ -4097,13 +4404,21 @@ local function parseCompactCfg(raw)
     local sig, count, body = raw:match("^GID2:([%w]+):([%w]+)%s*(.*)$")
     if not sig then return nil, "bad header" end
     local expectedSig, expectedCount = cfgSchema()
-    if sig ~= expectedSig or count ~= expectedCount then return nil, "config version mismatch" end
+    local keys = CFG_KEYS
+    if sig ~= expectedSig or count ~= expectedCount then
+        keys = nil
+        for _, list in ipairs({ V70_KEYS, OLD_KEYS }) do
+            local oldSig, oldCount = cfgSchema(list)
+            if sig == oldSig and count == oldCount then keys = list; break end
+        end
+        if not keys then return nil, "config version mismatch" end
+    end
 
     local data, accepted = {}, 0
     for token in body:gmatch("%S+") do
         local indexText, encoded = token:match("^([%w]+)=(.+)$")
         local index = fromBase36(indexText)
-        local key = index and CFG_KEYS[index] or nil
+        local key = index and keys[index] or nil
         if key then
             local value = decodeCfgValue(encoded)
             if value ~= nil then data[key] = value; accepted = accepted + 1 end
@@ -4521,6 +4836,21 @@ AIM_DIAG.statusLabel = SettingsUI.debug:new_label("AIM monitor: waiting for firs
 AIM_DIAG.perf.label = SettingsUI.debug:new_label("Script tick: collecting samples...")
 AIM_DIAG.perf.phaseLabel = SettingsUI.debug:new_label("Phase avg/peak: collecting...")
 SettingsUI.debug:new_label("Tick time measures this script callback only, not the full game FPS.")
+sResExp:new_button("LEAK: calibrate now (8 s)", function()
+    if not (C.aa_on and C.ds_on) then toast("LEAK", "Enable anti-aim and desync first", 2.5); return end
+    LEAK.ch, LEAK.active, LEAK.announced = {}, nil, nil
+    LEAK.calUntil = os.clock() + 8
+    toast("LEAK", "Calibrating, stay alive for 8 s", 3)
+end)
+sResExp:new_button("LEAK: print report to console", function()
+    client.log("[gid][leak] active=" .. (LEAK.active and READERS[LEAK.active].name or "none"))
+    for i = 1, #READERS do
+        local c = LEAK.ch[i]
+        client.log(string.format("[gid][leak] %-14s samples=%d corr=%.2f hits=%d misses=%d", READERS[i].name,
+            c and c.n or 0, c and c.corr or 0, c and c.hits or 0, c and c.misses or 0))
+    end
+    toast("LEAK", LEAK.active and ("Using " .. READERS[LEAK.active].name) or "No leak found yet", 3)
+end)
 SettingsUI.debug:new_button("Reset resolver / desync memory", function() resetTrackers(); D.bad, D.bias = {}, false; toast("gid.lua", "Memory reset", 1.2) end)
 SettingsUI.debug:new_button("Dump UI flags to console", function()
     local ok, list = pcall(ui.list)
@@ -4551,7 +4881,7 @@ client.set_event_callback("shutdown", function()
     if GIDUI.ScreenGui then pcall(function() GIDUI.ScreenGui:Destroy() end) end
     if gidNotifyGui then pcall(function() gidNotifyGui:Destroy() end) end
     gidNotifyGui, gidNotifyStack = nil, nil
-    setCrouch(false); pcall(releaseMoveKeys); pcall(plist.reset_all)
+    pcall(autoStopRelease); pcall(releaseMoveKeys); pcall(plist.reset_all)
     A("reset"); R("reset"); pcall(sounds.reset_hitsound); pcall(sounds.reset_killsound); pcall(clantag.reset)
 end)
 
