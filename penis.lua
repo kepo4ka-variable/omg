@@ -1,5 +1,8 @@
 local G = {}
-G.VERSION = "10.2"
+G.VERSION = "11.6"
+local Players = game:GetService("Players")
+local VIM
+pcall(function() VIM = game:GetService("VirtualInputManager") end)
 G.DB_STORE = {}
 function G.DB_STORE.readSafe(key)
     local ok, value = pcall(function()
@@ -126,11 +129,42 @@ local function connect(signal, fn)
     return c
 end
 
+local LOGO_ID = "78631036205622"
+local LOGO_URLS = {
+    "rbxthumb://type=Asset&id=" .. LOGO_ID .. "&w=420&h=420",
+    "rbxassetid://" .. LOGO_ID,
+    "http://www.roblox.com/asset/?id=" .. LOGO_ID,
+    "rbxthumb://type=Asset&id=" .. LOGO_ID .. "&w=150&h=150",
+}
+local logoGood
 local function new(class, props, parent)
     local o = Instance.new(class)
     for k, v in pairs(props) do o[k] = v end
     o.Parent = parent
     return o
+end
+-- tries every URL form until one loads; shows "G" only if all of them fail
+local function logoImage(props, parent)
+    local img = new("ImageLabel", props, parent)
+    img.BackgroundTransparency, img.ScaleType = 1, Enum.ScaleType.Fit
+    img.Image = logoGood or LOGO_URLS[1]
+    if logoGood then return img end
+    task.spawn(function()
+        for _, url in ipairs(LOGO_URLS) do
+            img.Image = url
+            for _ = 1, 15 do
+                task.wait(0.2)
+                local ok, loaded = pcall(function() return img.IsLoaded end)
+                if ok and loaded then logoGood = url return end
+            end
+        end
+        local t = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Text = "G",
+            TextScaled = true, TextColor3 = Color3.fromRGB(84, 101, 245), ZIndex = img.ZIndex }, img)
+        t.Font = Enum.Font.GothamBold
+        img.Image = ""
+        pcall(client.log, "[gid] logo " .. LOGO_ID .. " did not load with any URL")
+    end)
+    return img
 end
 local function corner(o, r) new("UICorner", { CornerRadius = UDim.new(0, r) }, o) end
 local function stroke(o, color) return new("UIStroke", { Color = color or T.line, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o) end
@@ -170,23 +204,41 @@ Gui.Parent = PlayerGui
 local toastHolder = new("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 12), Size = UDim2.fromOffset(300, 400), ZIndex = 50 }, Gui)
 new("UIListLayout", { Padding = UDim.new(0, 6), HorizontalAlignment = Enum.HorizontalAlignment.Right, SortOrder = Enum.SortOrder.LayoutOrder }, toastHolder)
 local toastRows, toastN = {}, 0
+local TOAST_STYLE = {
+    HIT = { rgb(120, 225, 140), "+" }, KILLED = { rgb(84, 101, 245), "X" }, MISS = { rgb(240, 95, 105), "!" },
+    ["LEAK FOUND"] = { rgb(235, 190, 80), "*" }, ["AI PEEK"] = { rgb(150, 120, 255), ">" },
+}
+local function dropToast(row)
+    local i = table.find(toastRows, row)
+    if not i then return end
+    table.remove(toastRows, i)
+    local card = row:FindFirstChild("Card")
+    if card then soft(card, { Position = UDim2.fromOffset(330, 0) }) end
+    task.delay(0.22, function() row:Destroy() end)
+end
 G.toast = function(title, message, dur)
     if not Gui.Parent then return end
     toastN = toastN + 1
-    local row = new("Frame", { Size = UDim2.fromOffset(300, 42), BackgroundColor3 = T.side, BorderSizePixel = 0, LayoutOrder = toastN }, toastHolder)
-    corner(row, 8); stroke(row)
-    row.Size = UDim2.fromOffset(0, 42)
-    row.ClipsDescendants = true
-    soft(row, { Size = UDim2.fromOffset(300, 42) }, OPEN)
-    frame(row, 0, 9, 2, 24, T.accent)
-    label(row, tostring(title), 12, T.text, 12, 5, 280, 16, FB)
-    label(row, tostring(message), 11, T.sub, 12, 21, 280, 16)
+    dur = dur or 2
+    local style = TOAST_STYLE[tostring(title)] or { T.accent, "G" }
+    local row = new("Frame", { Size = UDim2.fromOffset(310, 48), BackgroundTransparency = 1, LayoutOrder = toastN }, toastHolder)
+    local card = frame(row, 330, 0, 310, 48, T.bg, { Name = "Card", ClipsDescendants = true })
+    corner(card, 6); stroke(card)
+    local icon = frame(card, 10, 11, 24, 24, T.field)
+    corner(icon, 12); stroke(icon, style[1])
+    if style[2] == "G" then
+        logoImage({ Position = UDim2.fromOffset(2, 2), Size = UDim2.fromOffset(20, 20) }, icon)
+    else
+        label(icon, style[2], 13, style[1], 0, 0, 24, 24, FB, Enum.TextXAlignment.Center)
+    end
+    label(card, tostring(title), 12, style[1], 44, 7, 256, 15, FB)
+    label(card, tostring(message), 11, T.text, 44, 24, 256, 15)
+    local progress = frame(card, 0, 46, 310, 2, style[1])
+    TweenService:Create(progress, TweenInfo.new(dur, Enum.EasingStyle.Linear), { Size = UDim2.fromOffset(0, 2) }):Play()
+    soft(card, { Position = UDim2.fromOffset(0, 0) }, OPEN)
     toastRows[#toastRows + 1] = row
-    if #toastRows > 4 then table.remove(toastRows, 1):Destroy() end
-    task.delay(dur or 2, function()
-        local i = table.find(toastRows, row)
-        if i then table.remove(toastRows, i); row:Destroy() end
-    end)
+    if #toastRows > 5 then dropToast(toastRows[1]) end
+    task.delay(dur, function() dropToast(row) end)
 end
 
 -- ---------- window ----------
@@ -209,7 +261,7 @@ frame(Main, SIDE, 0, 1, H, T.line)
 
 local logo = frame(Side, 10, 8, 34, 34, rgb(12, 22, 44))
 corner(logo, 7)
-label(logo, "G", 20, T.white, 0, 0, 34, 34, FB, Enum.TextXAlignment.Center)
+logoImage({ Size = UDim2.fromScale(1, 1) }, logo)
 label(Side, "GID", 15, T.text, 52, 9, 110, 18, FB)
 label(Side, "Roblox HvH", 10, T.sub, 52, 27, 110, 14)
 frame(Side, 10, 50, SIDE - 20, 1, T.line)
@@ -876,15 +928,94 @@ local function hud(values, charge)
     if charge and bar.Visible then tween(barFill, { Size = UDim2.fromScale(charge, 1), BackgroundColor3 = charge >= 1 and T.accent or Color3.fromRGB(235, 160, 70) }) end
 end
 
+-- Lightweight top-right watermark and active-keybind HUD. Both are updated by
+-- the existing four-tick HUD routine; they do not create their own frame loop.
+local watermarkBox = frame(Hud, 0, 0, 0, 30, T.bg, {
+    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 14), ZIndex = 20,
+    AutomaticSize = Enum.AutomaticSize.X,
+})
+corner(watermarkBox, 6); stroke(watermarkBox, T.line)
+new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, VerticalAlignment = Enum.VerticalAlignment.Center,
+    Padding = UDim.new(0, 9), SortOrder = Enum.SortOrder.LayoutOrder }, watermarkBox)
+new("UIPadding", { PaddingLeft = UDim.new(0, 11), PaddingRight = UDim.new(0, 11) }, watermarkBox)
+local function wmText(order, color, face, size)
+    return new("TextLabel", { BackgroundTransparency = 1, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30),
+        Text = "", TextSize = size or 12, TextColor3 = color, FontFace = face or FM, LayoutOrder = order, ZIndex = 22 }, watermarkBox)
+end
+local function wmSep(order) frame(watermarkBox, 0, 0, 1, 14, T.line, { LayoutOrder = order, ZIndex = 22 }) end
+logoImage({ Size = UDim2.fromOffset(22, 22), LayoutOrder = 1, ZIndex = 22 }, watermarkBox)
+wmSep(2); local wmUser = wmText(3, T.text)
+wmSep(4); local wmPing = wmText(5, T.sub)
+wmSep(6); local wmFps = wmText(7, T.sub)
+wmSep(8); local wmTime = wmText(9, T.sub)
+
+local hotkeyBox = frame(Hud, 0, 0, 190, 28, T.bg, {
+    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 54), ZIndex = 20, ClipsDescendants = true,
+})
+corner(hotkeyBox, 6); stroke(hotkeyBox, T.line)
+local hotkeyHeader = label(hotkeyBox, "Keybinds", 12, T.text, 0, 0, 190, 27, FB, Enum.TextXAlignment.Center)
+hotkeyHeader.ZIndex = 22
+frame(hotkeyBox, 0, 27, 190, 1, T.accent, { ZIndex = 22 })
+local hotkeyRows = {}
+for i = 1, 7 do
+    local row = frame(hotkeyBox, 0, 31 + (i - 1) * 21, 190, 20, nil, { ZIndex = 21, Visible = false })
+    local name = label(row, "", 11, T.text, 10, 0, 120, 20, FM)
+    local key = label(row, "", 10, T.sub, 120, 0, 60, 20, FM, Enum.TextXAlignment.Right)
+    name.ZIndex, key.ZIndex = 22, 22
+    hotkeyRows[i] = { frame = row, name = name, key = key }
+end
+hotkeyBox.Visible = false
+
+local function setWatermark(visible, username, ping, version)
+    watermarkBox.Visible = visible == true
+    if not watermarkBox.Visible then return end
+    wmUser.Text = tostring(username or "player")
+    wmPing.Text = math.floor(tonumber(ping) or 0) .. " ms"
+    local ok, ft = pcall(globals.frametime)
+    wmFps.Text = ((ok and tonumber(ft) and ft > 0) and math.floor(1 / ft + 0.5) or "--") .. " fps"
+    local okT, t = pcall(os.date, "%H:%M")
+    wmTime.Text = okT and tostring(t) or tostring(version)
+end
+
+local hotkeyCount = -1
+local function setHotkeys(visible, entries)
+    local count = visible and type(entries) == "table" and math.min(#entries, #hotkeyRows) or 0
+    for i = 1, count do
+        hotkeyRows[i].name.Text = tostring(entries[i].name or "Bind")
+        hotkeyRows[i].key.Text = "[" .. tostring(entries[i].key or "on") .. "]"
+    end
+    if count == hotkeyCount then return end
+    hotkeyCount = count
+    for i, row in ipairs(hotkeyRows) do row.frame.Visible = i <= count end
+    if count > 0 then
+        hotkeyBox.Visible = true
+        soft(hotkeyBox, { Size = UDim2.fromOffset(190, 34 + count * 21) })
+    else
+        soft(hotkeyBox, { Size = UDim2.fromOffset(190, 0) })
+        task.delay(0.22, function() if hotkeyCount == 0 then hotkeyBox.Visible = false end end)
+    end
+end
+
 local editing = false
 do
     local KEY = "gid_layout"
     local function element(name, obj, w, h)
         return { name = name, obj = obj, w = w, h = h, home = obj.Position, s = 1 }
     end
-    local list = { element("hud", hudBox, 170, 130), element("notify", toastHolder, 300, 100), element("menu", Main, W, H) }
-    local scales = { hud = new("UIScale", { Scale = 1 }, hudBox), notify = new("UIScale", { Scale = 1 }, toastHolder) }
-    local TITLES = { hud = "HUD", notify = "NOTIFICATIONS", menu = "MENU" }
+    local list = {
+        element("hud", hudBox, 170, 130),
+        element("watermark", watermarkBox, 330, 30),
+        element("hotkeys", hotkeyBox, 190, 181),
+        element("notify", toastHolder, 300, 100),
+        element("menu", Main, W, H),
+    }
+    local scales = {
+        hud = new("UIScale", { Scale = 1 }, hudBox),
+        watermark = new("UIScale", { Scale = 1 }, watermarkBox),
+        hotkeys = new("UIScale", { Scale = 1 }, hotkeyBox),
+        notify = new("UIScale", { Scale = 1 }, toastHolder),
+    }
+    local TITLES = { hud = "HUD", watermark = "WATERMARK", hotkeys = "HOTKEYS", notify = "NOTIFICATIONS", menu = "MENU" }
 
     local function setScale(e, v)
         e.s = math.floor(math.clamp(v, 0.5, 2) * 20 + 0.5) / 20
@@ -1008,6 +1139,8 @@ do
 end
 
 G.GIDUI.hud = hud
+G.GIDUI.watermark = setWatermark
+G.GIDUI.hotkeys = setHotkeys
 G.GIDUI.hudColors = { white = T.white, accent = T.accent, sub = T.sub, green = Color3.fromRGB(130, 230, 140), orange = Color3.fromRGB(235, 160, 70), red = Color3.fromRGB(240, 95, 105) }
 G.GIDUI.page = page
 G.GIDUI.group = group
@@ -1120,7 +1253,6 @@ G.add("target", G.sMain:new_combobox("Target", { "Highest damage", "Near crossha
 G.hStop = G.add("autostop", G.sMain:new_toggle("Quick Stop", true, "Stops you before a shot is possible"))
 G.oStop = G.sMain:attach(G.hStop.row)
 G.add("stop_mode", G.oStop:new_combobox("Stop Method", { "Hard", "Brake", "Keys" }, "Hard"))
-G.add("stop_crouch", G.oStop:new_toggle("Crouch On Stop", false))
 G.add("stop_max", G.oStop:new_slider("Max hold (x0.1s)", 5, 40, 15, 0))
 G.add("stop_release", G.oStop:new_slider("Free after shot (x10ms)", 0, 100, 35, 0))
 G.add("smart_hb", G.sMain:new_toggle("Adaptive Hitboxes", true))
@@ -1157,8 +1289,15 @@ G.oLc = G.sOther:attach(G.hLc.row)
 G.add("lc_speed", G.oLc:new_slider("Teleport Speed", 5, 60, 14, 0))
 G.add("lc_cd", G.oLc:new_slider("Teleport CD (ms)", 200, 3000, 800, 0))
 G.add("lethal_dmg", G.sOther:new_toggle("Min Damage = Enemy HP", true))
-G.hWb = G.add("wb_on", G.sOther:new_toggle("Wallbang Damage", true))
-G.add("wb_dmg", G.sOther:attach(G.hWb.row):new_slider("Wallbang Min", 1, 100, 30, 0))
+
+G.add("hc_lethal", G.sOther:new_slider("Lethal HC Relief", 0, 30, 10, 0, "%"))
+G.add("hc_air", G.sOther:new_slider("Air Target HC Bonus", 0, 20, 5, 0, "%"))
+
+G.sPeek = G.pRage.section("AI Peek", "Right")
+G.addKb("k_peek", G.sPeek:new_keybind("AI Peek", "Hold", "V"))
+G.add("pk_dist", G.sPeek:new_slider("Peek Distance", 3, 14, 8, 0))
+G.add("pk_draw", G.sPeek:new_toggle("Draw Peek Radius", true))
+G.add("pk_move", G.sPeek:new_combobox("Peek Movement", { "Auto", "Humanoid", "Keys", "Velocity", "CFrame" }, "Auto"))
 
 G.sBody = G.pRage.section("Body Aim", "Right")
 G.hAb = G.add("auto_baim", G.sBody:new_toggle("On Low HP", true))
@@ -1223,6 +1362,8 @@ G.add("ds_move", G.oLim:new_slider("Move Limit", 0, 86, 80, 0))
 G.add("ds_air", G.oLim:new_slider("Air Limit", 0, 86, 86, 0))
 G.add("ds_crouch", G.oLim:new_slider("Crouch Limit", 0, 86, 86, 0))
 
+G.addKb("k_invert", G.sDS:new_keybind("Inverter", "Toggle", "F"))
+
 G.sFL = G.pAA.section("Fake Lag", "Right")
 G.add("fl_on", G.sFL:new_toggle("Fake Lag", true))
 G.add("fl_mode", G.sFL:new_combobox("Mode", { "Adaptive", "Static", "Random", "Fluctuate" }, "Adaptive"))
@@ -1235,25 +1376,14 @@ G.add("fl_air", G.oFl:new_slider("Air Choke", 0, 14, 10, 0, "t"))
 G.add("fl_crouch", G.oFl:new_slider("Crouch Choke", 0, 14, 6, 0, "t"))
 G.add("fl_var", G.oFl:new_slider("Variability", 0, 100, 20, 0, "%"))
 
-G.sDef = G.pAA.section("Extra", "Right")
-G.add("def_flick", G.sDef:new_toggle("Defensive Flick", false))
-G.hDef = G.add("def_auto", G.sDef:new_toggle("Auto Defensive", false, "Burns the Double Tap charge"))
-G.add("def_cd", G.sDef:attach(G.hDef.row):new_slider("Defensive CD (s)", 1, 10, 2, 0))
-G.hExt = G.add("ext_on", G.sDef:new_toggle("Extended Angles", false))
-G.oExt = G.sDef:attach(G.hExt.row)
-G.add("ext_mode", G.oExt:new_combobox("Extended Mode", { "Static", "Flip with side", "Random" }, "Flip with side"))
-G.add("ext_pct", G.oExt:new_slider("Extended Amount", -100, 100, 40, 0, "%"))
-G.addKb("k_invert", G.sDef:new_keybind("Invert Cycle", "Toggle", "F"))
-G.addKb("k_tp", G.sDef:new_keybind("Flush / Teleport", "Hold", "G"))
-
 -- ---------------- Resolver ----------------
 G.sRes = G.pRes.section("Main", "Left")
 G.RESOLVER_MODES = {
-    "Smart", "Adaptive", "Brute-force", "Freestanding",
+    "AI", "Smart", "Adaptive", "Brute-force", "Freestanding",
     "Opposite", "Jitter-Aware", "LBY-Predict", "Lagcomp-Shift", "Exploit-Phase",
 }
 G.add("res_on", G.sRes:new_toggle("Enabled", true))
-G.add("res_mode", G.sRes:new_combobox("Mode", G.RESOLVER_MODES, "Exploit-Phase"))
+G.add("res_mode", G.sRes:new_combobox("Mode", G.RESOLVER_MODES, "AI"))
 G.add("res_predict", G.sRes:new_toggle("Predict Jitter", true))
 G.add("res_learn", G.sRes:new_toggle("Learn From Shots", true))
 G.hLock = G.add("res_lock", G.sRes:new_toggle("Lock After Hit", true))
@@ -1274,8 +1404,9 @@ G.hGate = G.add("re_gate", G.sResExp:new_toggle("Phase Lock", true, "Holds fire 
 G.add("re_gate_margin", G.sResExp:attach(G.hGate.row):new_slider("Lock Margin", 1, 3, 1, 0))
 G.add("re_desync_poke", G.sResExp:new_toggle("Side Inversion", true))
 G.add("re_lby_snap", G.sResExp:new_toggle("LBY Snap", true))
-G.add("re_lc_rewind", G.sResExp:new_toggle("Lag-Comp Boost", true))
 G.add("re_lead_trim", G.sResExp:new_slider("Lead Trim", -8, 8, 0, 0, "t"))
+
+G.sResExp:new_button("Reset AI Memory", function() G.aiReset() end)
 
 -- ---------------- Misc / Configs ----------------
 G.sTag = G.pMisc.section("Clantag / Chat", "Left")
@@ -1289,16 +1420,22 @@ G.SettingsUI.debug = G.pMisc.section("Diagnostics", "Left")
 G.sDis = G.pMisc.section("Disguise", "Left")
 G.add("dis_on", G.sDis:new_toggle("Enable Disguise", false, "Wear another player's skin. Only you see it"))
 G.add("dis_user", G.sDis:new_textbox("Nick or ID", "Username / UserId", ""))
+G.sDis:new_button("Apply Skin", function() G.disApply() end)
 G.disLabel = G.sDis:new_label("Disguise: off")
+
+G.sMove = G.pMisc.section("Movement", "Left")
+G.add("cf_walk_on", G.sMove:new_toggle("CFrame Walk", false, "Move with normal player input using HumanoidRootPart CFrame"))
+G.add("cf_walk_speed", G.sMove:new_slider("CFrame Speed (studs/s)", 8, 120, 32, 0))
 G.sPos = G.pMisc.section("Interface", "Right")
 G.sPos:new_button("Edit Positions", function() G.GIDUI.editPositions() end)
 G.sHud = G.pMisc.section("HUD", "Right")
 G.add("hud_on", G.sHud:new_toggle("Crosshair HUD", true))
+G.add("wm_on", G.sHud:new_toggle("Watermark", true))
+G.add("hk_on", G.sHud:new_toggle("Active keybinds", true))
 G.add("ct_on", G.sTag:new_toggle("Clantag", true))
 G.add("ct_text", G.sTag:new_textbox("Text", "gid.lua", "gid.lua"))
 G.add("ct_mode", G.sTag:new_combobox("Animation", { "Static", "Marquee", "Typewriter" }, "Typewriter"))
 G.add("ct_speed", G.sTag:new_slider("Step (ms)", 100, 1000, 300, 0))
-G.add("ks_on", G.sTag:new_toggle("Kill Say", false))
 
 G.sndList = { "skeet", "neverlose", "bell", "bubble", "fatality", "coin" }
 G.okS, G.sn = pcall(function() return sounds.get_hitsound_names() end)
@@ -1373,7 +1510,7 @@ function G.newState()
         misses = 0, bans = {}, locks = {}, sc = {}, cur = nil, d = 58, lbyDelta = 0,
         flips = {}, lastSide = 0, lastFlipTick = 0, period = 0, jitter = false, periodic = false,
         baimMiss = false, bodyLethal = false, wb = false, air = false, cls = 1,
-        lcBoostUntil = 0, hist = {}, bruteIdx = 1, conf = 0.5, hitStreak = 0,
+        hist = {}, bruteIdx = 1, conf = 0.5, hitStreak = 0,
         forced = false, preferCustom = 0, nativeSide = 0, choked = 0,
         prevSide = 0, curSide = 0, sideH = { [1] = 0, [-1] = 0 }, sideM = { [1] = 0, [-1] = 0 },
         lastMissA = nil, gated = nil, gateRun = 0, pickSig = nil, pickT = 0,
@@ -1483,6 +1620,12 @@ function G.computeBase()
     local pingMs = G.S.pingMs
     if pingMs > 140 then hc = hc + 4 elseif pingMs > 100 then hc = hc + 2 end
     if G.C.hc_auto then hc = hc + G.HCB.bump end
+    local tgt = G.D.target
+    local tst = tgt and tgt.slot ~= nil and G.ST[tgt.slot] or nil
+    if tst then
+        if tst.bodyLethal then hc = hc - (G.C.hc_lethal or 0) end
+        if tst.air then hc = hc + (G.C.hc_air or 0) end
+    end
     local ns = G.C.nospread and G.server.nospread == true
     if ns then hc = 1 end
     if G.K("k_mindmg") then dmg = G.C.ov_dmg end
@@ -1532,24 +1675,22 @@ end
 function G.perPlayerRage(plr, slot, st, baseDmg, tickN, now, globalMask)
     local hp = tonumber(G.try("hp", entity.get_player_health, plr)) or 100
     local off = type(slot) == "number" and slot or (st.cls or 0)
-    if (tickN + off) % 4 == 0 then
+    if off then
         local okG, gr = pcall(movement.is_grounded, plr)
         st.air = okG and gr == false
         local okSpeed, enemySpeed = pcall(movement.get_speed, plr)
         local moving = okSpeed and type(enemySpeed) == "number" and enemySpeed > 5
         st.cls = st.air and 3 or (moving and 2 or 1)
     end
-    if G.D.eye and slot == G.S.dmgSlot and (G.C.lethal_baim or G.C.wb_on or G.C.prio_lethal or G.C.autostop) then
-        local okH, hd, hw = pcall(rage.get_damage, G.D.eye, plr, "head")
-        local okB, bd, bw = pcall(rage.get_damage, G.D.eye, plr, "chest")
+    if G.D.eye and slot == G.S.dmgSlot and (G.C.lethal_baim or G.C.prio_lethal or G.C.autostop) then
+        local okH, hd = pcall(rage.get_damage, G.D.eye, plr, "head")
+        local okB, bd = pcall(rage.get_damage, G.D.eye, plr, "chest")
         hd, bd = (okH and type(hd) == "number") and hd or 0, (okB and type(bd) == "number") and bd or 0
         st.bodyLethal = bd >= hp
         st.best = math.max(hd, bd)
-        st.wb = (hd >= bd) and (hd > 0 and hw == true) or (bd > 0 and bw == true)
     end
     local dmg = baseDmg
     if G.C.lethal_dmg and hp < dmg then dmg = math.max(1, hp) end
-    if G.C.wb_on and st.wb then dmg = math.max(dmg, math.min(G.C.wb_dmg or 30, hp)) end
     dmg = clamp(round(dmg), 1, 100)
     if st.mdApplied ~= dmg and G.P("set", plr, "Override min damage", dmg) then st.mdApplied = dmg end
 
@@ -1668,7 +1809,6 @@ function G.smartPick(st, tickN, now)
         if st.misses >= 2 then lbySide = -lbySide end
         lbyMag = clamp(math.abs(lby) * 0.75, 29, 86)
     end
-    local boost = exp and G.C.re_lc_rewind and now < (st.lcBoostUntil or 0)
     local poke = 0
     if exp and G.C.re_desync_poke and st.misses >= 1 and st.lastMissA and st.lastMissA ~= 0 then
         poke = st.lastMissA > 0 and -1 or 1
@@ -1676,7 +1816,7 @@ function G.smartPick(st, tickN, now)
 
     -- Recompute only when something relevant changed (or every 4 ticks).
     local sig = side * (round(mag / 4) + 1) * 1000 + lbySide * round(lbyMag / 8) * 100000
-        + st.misses + st.cls * 40 + (boost and 20 or 0) + st.nativeSide * 7000000
+        + st.misses + st.cls * 40 + st.nativeSide * 7000000
     if sig == st.pickSig and st.cur ~= nil and tickN - st.pickT < 4 and not G.isBanned(st, st.cur) then return st.cur end
     st.pickSig, st.pickT = sig, tickN
 
@@ -1705,7 +1845,6 @@ function G.smartPick(st, tickN, now)
                 if math.abs(a - lbySide * lbyMag) <= 6 then sc = sc + 0.5 end
             end
             if poke ~= 0 and sgn == poke then sc = sc + 0.5 end
-            if boost and math.abs(a) >= 80 then sc = sc + 0.6 end
             if curQ and G.qa(a) == curQ then sc = sc + 0.12 end
             if sc > bestSc then best, bestSc = a, sc end
         end
@@ -1732,7 +1871,7 @@ function G.pickAngle(st, mode, now)
         return G.fallbackUnbanned(st, { lbySide * lbyMag, -lbySide * lbyMag, lbySide * 58, 0 })
     elseif mode == "Lagcomp-Shift" then
         local histSide = (st.prevSide ~= 0) and -st.prevSide or -s
-        return G.fallbackUnbanned(st, { histSide * ((now < st.lcBoostUntil) and 86 or mag), histSide * 58, -histSide * 58, 0 })
+        return G.fallbackUnbanned(st, { histSide * mag, histSide * 58, -histSide * 58, 0 })
     end
     if st.jitter and st.misses % 2 == 1 then s = -s end
     return G.fallbackUnbanned(st, { s * mag, -s * mag, s * 58, -s * 58, s * 29, -s * 29, 0, s * 86, -s * 86 })
@@ -1782,7 +1921,6 @@ end
 
 -- min = smallest reading that still carries a sign
 G.READERS = {
-    { name = "resolved_yaw", min = 4, get = function(p, a, eye) return G.yawDiff(G.prop(p, "resolved_yaw"), eye) end },
     { name = "goal_feet_yaw", min = 4, get = function(p, a, eye) return G.yawDiff(tonumber(a.goal_feet_yaw), eye) end },
     { name = "lby", min = 4, get = function(p, a, eye) return G.yawDiff(tonumber(a.lby), eye) end },
     { name = "torso_yaw", min = 4, get = function(p, a, eye) return G.yawDiff(tonumber(a.torso_yaw), eye) end },
@@ -1827,7 +1965,7 @@ function G.leakSample(me, tickN)
     local sgn = truth > 0 and 1 or -1
     if sgn ~= G.LEAK.lastSign then G.LEAK.lastSign, G.LEAK.stable = sgn, 0; return end
     G.LEAK.stable = G.LEAK.stable + 1
-    if G.LEAK.stable < 2 or tickN % 2 ~= 0 then return end
+    if G.LEAK.stable < 2 then return end
     local okA, anim = pcall(entity.get_anim_state, me)
     if not okA or type(anim) ~= "table" then return end
     local eye = tonumber(anim.eye_angles_y) or fake
@@ -1847,25 +1985,128 @@ function G.leakSample(me, tickN)
     if G.LEAK.samples % 8 == 0 then G.pickLeak() end
 end
 
+-- Every usable channel votes; weight = calibration quality * shot record.
 function G.leakEstimate(plr, anim)
-    local i = G.LEAK.active
-    if not i or not anim then return nil end
-    local r, c = G.READERS[i], G.LEAK.ch[i]
-    local x = r.get(plr, anim, tonumber(anim.eye_angles_y) or 0)
-    if not x or math.abs(x) < r.min or c.sumX <= 0 then return nil end
-    local mag = clamp(math.abs(x) * c.sumT / c.sumX, 18, 86)
-    return ((x > 0) == (c.corr > 0)) and mag or -mag
+    if not anim then return nil end
+    local eye = tonumber(anim.eye_angles_y) or 0
+    local vote, total, magSum, top, topW = 0, 0, 0, nil, 0
+    for i = 1, #G.READERS do
+        local r, c = G.READERS[i], G.LEAK.ch[i]
+        if c and G.usable(c) and c.sumX > 0 then
+            local x = r.get(plr, anim, eye)
+            if x and x == x and math.abs(x) >= r.min then
+                local w = math.abs(c.corr) * (c.hits + 1) / (c.hits + c.misses + 2)
+                local side = ((x > 0) == (c.corr > 0)) and 1 or -1
+                vote, total = vote + side * w, total + w
+                magSum = magSum + w * clamp(math.abs(x) * c.sumT / c.sumX, 18, 86)
+                if w > topW then top, topW = i, w end
+            end
+        end
+    end
+    if total <= 0 or math.abs(vote) / total < 0.34 then return nil end
+    return (vote > 0 and 1 or -1) * magSum / total, top
 end
 
 function G.leakResult(shot, hit)
     local i = shot and shot.leak
     if not i then return end
     local c = G.channel(i)
+    c.hits, c.misses = c.hits * 0.95, c.misses * 0.95
     if hit then c.hits = c.hits + 1 else c.misses = c.misses + 1 end
     G.pickLeak()
 end
 
+-- ==========================================
+-- AI RESOLVER: online logistic regression over candidate angles.
+-- Priors make it usable from the first shot; every head hit / resolver miss
+-- moves the shared weights and the per-target correction.
+-- ==========================================
+G.AI = { prior = { 0.8, 0.9, 0.4, 0.3, 0.7, 1.0, 0.6, 0.6, 0.5, 0.1, -0.3 }, w = {}, n = 0, KEY = "gid_ai_v1" }
+for i, v in ipairs(G.AI.prior) do G.AI.w[i] = v end
+do
+    local ok, raw = G.DB_STORE.readSafe(G.AI.KEY)
+    if ok and type(raw) == "string" then
+        local i = 0
+        for num in string.gmatch(raw, "[^,]+") do
+            i = i + 1
+            local v = tonumber(num)
+            if G.AI.prior[i] and v and v == v then G.AI.w[i] = clamp(v, -3, 3) end
+        end
+    end
+end
+function G.aiSave()
+    local t = {}
+    for i = 1, #G.AI.w do t[i] = string.format("%.4f", G.AI.w[i]) end
+    G.DB_STORE.writeCopies({ G.AI.KEY }, table.concat(t, ","))
+end
+function G.aiReset()
+    for i, v in ipairs(G.AI.prior) do G.AI.w[i] = v end
+    for _, st in pairs(G.ST) do st.aiW, st.lastHitA, st.lastMissA, st.bans = nil, nil, nil, {} end
+    G.AI.n = 0; G.aiSave(); G.toast("gid.lua", "AI memory reset", 1.6)
+end
+
+local function sign(v) if not v then return 0 end return v > 0 and 1 or (v < 0 and -1 or 0) end
+function G.aiFeatures(st, a, pred, leak)
+    local sa, d, lby = sign(a), st.d or 58, st.lbyDelta or 0
+    return {
+        sa * sign(d),
+        sa * (pred or 0),
+        math.abs(lby) > 20 and sa * sign(lby) or 0,
+        sa * (st.nativeSide or 0),
+        sa * sign(leak),
+        leak and (1 - math.min(math.abs(a - leak) / 58, 1)) or 0,
+        1 - math.min(math.abs(math.abs(a) - clamp(math.abs(d), 18, 86)) / 58, 1),
+        -sa * sign(st.lastMissA),
+        sa * sign(st.lastHitA),
+        math.abs(a) / 86,
+        a == 0 and 1 or 0,
+    }
+end
+function G.aiScore(st, x)
+    local sum = 0
+    for i = 1, #x do sum = sum + (G.AI.w[i] + (st.aiW and st.aiW[i] or 0)) * x[i] end
+    return sum
+end
+function G.aiPick(st, leak)
+    local pred = G.C.res_predict and G.predictSide(st, G.S.tc) or nil
+    local mag = clamp(math.abs(st.d or 58), 18, 86)
+    local list = { mag, -mag, 29, -29, 42, -42, 58, -58, 86, -86, 0 }
+    if leak then list[#list + 1] = leak end
+    local best, bestSc, bestX = nil, -math.huge, nil
+    local scored = {}
+    for _, a in ipairs(list) do
+        if not G.isBanned(st, a) then
+            local x = G.aiFeatures(st, a, pred, leak)
+            local sc = G.aiScore(st, x) + 0.5 * (st.sc[G.banKey(st, a)] or 0) + G.bayesScore(st, a)
+            if st.cur and G.qa(a) == G.qa(st.cur) then sc = sc + 0.15 end
+            scored[#scored + 1] = { a = a, sc = sc }
+            if sc > bestSc then best, bestSc, bestX = a, sc, x end
+        end
+    end
+    if not best then st.bans = {}; return mag end
+    -- best angle on the other side, used as the DoubleTap follow-up
+    local second, secondSc = nil, -math.huge
+    for _, c in ipairs(scored) do
+        if c.a * best < 0 and c.sc > secondSc then second, secondSc = c.a, c.sc end
+    end
+    st.aiX, st.aiSecond = bestX, second
+    return best
+end
+function G.aiLearn(st, x, label, weight)
+    if not x then return end
+    local p = 1 / (1 + math.exp(-clamp(G.aiScore(st, x), -20, 20)))
+    local g = (label - p) * weight
+    st.aiW = st.aiW or {}
+    for i = 1, #x do
+        G.AI.w[i] = clamp(G.AI.w[i] + 0.08 * g * x[i] + 0.002 * (G.AI.prior[i] - G.AI.w[i]), -3, 3)
+        st.aiW[i] = clamp((st.aiW[i] or 0) * 0.98 + 0.2 * g * x[i], -2, 2)
+    end
+    G.AI.n = G.AI.n + 1
+end
+
 function G.resolveEnemy(plr, st, tickN, now)
+    if tickN - (st.trackAt or -99) < 2 then return end
+    st.trackAt = tickN
     local okA, anim = pcall(entity.get_anim_state, plr)
     if okA and type(anim) == "table" then
         local eyeY = tonumber(anim.eye_angles_y) or 0
@@ -1876,12 +2117,17 @@ function G.resolveEnemy(plr, st, tickN, now)
         st.choked = tonumber(anim.choked) or 0
         if G.C.res_jit then G.trackSide(st, tickN, d) else st.jitter, st.periodic = false, false end
     end
-    if tickN % 4 == 0 then
+    -- the expensive part (leak readers + AI) runs every 8 ticks, or after 4
+    -- if the desync side or the miss count changed
+    local age = tickN - (st.pickAt or -99)
+    local changed = st.curSide ~= st.pickSideSeen or st.misses ~= st.pickMissSeen
+    if st.forced and age < 8 and not (changed and age >= 4) then return end
+    st.pickAt, st.pickSideSeen, st.pickMissSeen = tickN, st.curSide, st.misses
+    do
         local okN, info = pcall(rage.get_resolver_info, plr)
         if okN and type(info) == "table" then st.nativeSide = tonumber(info.side) or 0 end
     end
     G.updateConf(st)
-    G.phaseGate(plr, st, tickN)
     local mode = G.C.res_mode
     local lk = st.locks[st.cls]
     local lockOk = G.C.res_lock and mode ~= "Brute-force" and mode ~= "Opposite" and lk ~= nil
@@ -1889,14 +2135,14 @@ function G.resolveEnemy(plr, st, tickN, now)
     local want = true
     if G.C.res_native_first then
         want = lockOk or st.misses >= 1 or now < (st.preferCustom or 0)
-            or (G.C.res_predict and st.jitter and st.periodic) or (mode == "Exploit-Phase" and G.C.re_on)
+            or (G.C.res_predict and st.jitter and st.periodic) or mode == "AI" or (mode == "Exploit-Phase" and G.C.re_on)
     end
-    local leak = nil
+    local leak, leakCh = nil, nil
     if G.C.re_leak and G.LEAK.active and okA then
-        leak = G.leakEstimate(plr, anim)
-        if leak and G.isBanned(st, leak) then leak = nil end
+        leak, leakCh = G.leakEstimate(plr, anim)
+        if leak and G.isBanned(st, leak) then leak, leakCh = nil, nil end
     end
-    st.leakUsed = leak and G.LEAK.active or nil
+    st.leakUsed = leak and leakCh or nil
     local bracket = st.bracketUntil and tickN < st.bracketUntil
     if not (want or leak or bracket) then
         if st.forced and G.P("set", plr, "Force body yaw", false) then
@@ -1904,7 +2150,10 @@ function G.resolveEnemy(plr, st, tickN, now)
         end
         return
     end
-    local angle = (bracket and st.bracketA) or leak or (lockOk and lk.a) or ((mode == "Smart" or mode == "Adaptive" or mode == "Exploit-Phase") and G.smartPick(st, tickN, now) or G.pickAngle(st, mode, now))
+    local angle
+    if bracket and st.bracketA then angle = st.bracketA
+    elseif mode == "AI" then angle = G.aiPick(st, leak)
+    else angle = leak or (lockOk and lk.a) or ((mode == "Smart" or mode == "Adaptive" or mode == "Exploit-Phase") and G.smartPick(st, tickN, now) or G.pickAngle(st, mode, now)) end
     st.cur = angle
     if not st.forced and G.P("set", plr, "Force body yaw", true) then
         st.forced, st.applied = true, nil
@@ -2034,10 +2283,9 @@ function G.scanEnemies(headPos, needCover)
     G.D.exposed = exposed; if exposed then G.D.exposedAt = os.clock() end
     if needCover and nearHead then G.computeCover(headPos, nearHead) end
 end
-function G.desyncDecide(now, tickN, sk, hot, defNow)
+function G.desyncDecide(now, tickN, sk, hot)
     local maxLim = G.C["ds_" .. sk] or 86; local minLim = math.min(G.C.ds_min or 0, maxLim); local mode = G.C.inv_mode; local inv, lim
-    if defNow then inv, lim = math.random() < 0.5, maxLim
-    elseif G.C.ar_on and mode ~= "Key" then
+    if G.C.ar_on and mode ~= "Key" then
         inv, lim = G.AR.inv ~= G.K("k_invert"), math.min(G.AR.lim, maxLim)
     elseif mode == "Key" then inv, lim = (G.K("k_invert") ~= G.D.bias), maxLim
     elseif mode == "Freestand" then
@@ -2085,7 +2333,7 @@ end
 function G.aaTick(lpl, tickN, now)
     G.AA_DIAG.ticks = G.AA_DIAG.ticks + 1
     if not G.C.aa_on then
-        if G.S.aaActive then G.A("reset"); G.S.aaActive, G.S.extOn, G.S.lastTp, G.S.invActive, G.S.invYaw = false, false, false, false, nil; G.clearAaCache() end
+        if G.S.aaActive then G.A("reset"); G.S.aaActive, G.S.invActive, G.S.invYaw = false, false, nil; G.clearAaCache() end
         return
     end
     if not G.S.aaActive then G.S.aaActive = true; G.clearAaCache() end
@@ -2098,7 +2346,7 @@ function G.aaTick(lpl, tickN, now)
     if defensive then G.AA_DIAG.defensiveTicks = G.AA_DIAG.defensiveTicks + 1 end
     if typeof(headPos) ~= "Vector3" then headPos = G.D.eye end
     local mode = G.C.inv_mode
-    local needScan = headPos and tickN % 4 == 0 and (mode == "Adaptive" or mode == "Freestand" or G.C.def_auto or G.C.lc_break or G.C.res_mode == "Freestanding")
+    local needScan = headPos and tickN % 4 == 0 and (mode == "Adaptive" or mode == "Freestand" or G.C.lc_break or G.C.res_mode == "Freestanding")
     if G.S.enemN == 0 then G.D.exposed = false elseif needScan then G.scanEnemies(headPos, mode == "Freestand" or G.C.res_mode == "Freestanding") end
     local hot = G.D.exposed or (now - G.D.exposedAt) < 0.35
     if hot and not G.D.wasHot then G.D.nextFlip = 0 end; G.D.wasHot = hot
@@ -2116,39 +2364,22 @@ function G.aaTick(lpl, tickN, now)
         if choked <= (G.D.lastChoked or 0) then G.arCycle(now, hot, G.C["ds_" .. sk] or 86) end
         G.D.lastChoked = choked
     end
-    local flick = defensive and G.C.def_flick; local pitch = G.C.aa_pitch
+    local pitch = G.C.aa_pitch
     if pitch == "Jitter" then pitch = (tickN % 2 == 0) and 89 or -89 end
     local yaw = G.C.aa_yaw
-    if flick then pitch = (math.random() < 0.5) and 89 or -89; local o = irand(125, 235); yaw = wrap180((G.C.aa_yaw or 180) + (math.random() < 0.5 and -o or o)) end
-    if G.S.invActive and G.S.invYaw ~= nil then
-        yaw = wrap180(G.S.invYaw)
-    end
-    if G.C.ar_on and G.AR.flick and not flick then yaw = wrap180(yaw + G.AR.flick) end
+    if G.S.invActive and G.S.invYaw ~= nil then yaw = wrap180(G.S.invYaw) end
+    if G.C.ar_on and G.AR.flick then yaw = wrap180(yaw + G.AR.flick) end
     G.apA("override_pitch", pitch); G.apA("override_yaw", yaw, "camera")
     G.aaCfg.amp, G.aaCfg.speed, G.aaCfg.scale = G.C.aa_amp or 28, G.C.aa_speed or 12, G.STATE_SCALE[sk]
     local mod = G.C.aa_mod; local msig = G.MODS_PRESET[mod] and (mod .. "|" .. tostring(G.C.aa_amp)) or mod
     if msig ~= G.S.modSig then G.S.modSig = msig; G.setModifier(mod) end
     if G.C.ds_on then
-        local inv, lim = G.desyncDecide(now, tickN, sk, hot, flick)
+        local inv, lim = G.desyncDecide(now, tickN, sk, hot)
         if now < G.LEAK.calUntil then inv, lim = math.floor(tickN / 16) % 2 == 0, 58 end
         G.apA("override_body_yaw", true); G.apA("override_inverter", inv); G.AA_DIAG.lastDesyncSide = inv and "inverted" or "normal"
         G.apA("override_desync_limits", lim, lim)
     else G.apA("override_body_yaw", false) end
-    if G.C.ext_on then
-        local pct = G.C.ext_pct or 40
-        if G.C.ext_mode == "Flip with side" then pct = G.D.inv and pct or -pct elseif G.C.ext_mode == "Random" then local a = math.abs(pct); pct = irand(-a, a) end
-        G.apA("override_extended_angles_enabled", true); G.apA("override_extended_angles", clamp(pct, -100, 100)); G.S.extOn = true
-    elseif G.S.extOn then G.S.extOn = false; G.apA("override_extended_angles_enabled", nil); G.apA("override_extended_angles", nil) end
     G.chokeTick(tickN, sk)
-    local tp = G.K("k_tp"); if tp and not G.S.lastTp then G.A("force_teleport") end; G.S.lastTp = tp
-    if G.C.def_auto and hot and not G.D.target and G.S.enemN > 0 and (now - G.D.lastDef) > (G.C.def_cd or 2) then
-        local ok, ch = pcall(rage.is_double_tap_charged); if ok and ch then G.D.lastDef = now; G.R("shift_ticks") end
-    end
-end
-
-function G.setCrouch(on)
-    if on == G.S.crouch then return end; G.S.crouch = on
-    pcall(function() VIM:SendKeyEvent(on, Enum.KeyCode.LeftControl, false, game) end)
 end
 
 G.AS = { want = false, since = nil, holdUntil = 0, coolUntil = 0, ready = true, shootable = false, hum = nil, walk = nil }
@@ -2184,7 +2415,6 @@ function G.autoStopRelease()
     G.AS.want, G.AS.since = false, nil
     G.S.stopKeys = false
     G.restoreWalk()
-    G.setCrouch(false)
 end
 
 -- Can the current weapon fire at all? (knife, grenade, empty, reloading -> no stop)
@@ -2251,7 +2481,6 @@ function G.autoStopTick(tickN, now)
         G.restoreWalk()
         if mode == "Brake" then pcall(G.brakeNow, 0.12) end
     end
-    G.setCrouch(G.C.stop_crouch == true)
 end
 
 -- After a shot: give movement back for a moment so you can peek and hide.
@@ -2287,6 +2516,7 @@ end
 function G.releaseMoveKeys() for name, down in pairs(G.M.keys) do if down then G.setMoveKey(name, false) end end end
 -- "Keys" stop method: tap the opposite direction while we still have speed.
 function G.movementTick()
+    if G.PK.dir and G.peekMethod() == "Keys" then return end
     if not G.S.stopKeys then G.releaseMoveKeys(); return end
     local okV, vel = pcall(movement.get_velocity); local cam = workspace.CurrentCamera
     if not (okV and typeof(vel) == "Vector3" and cam) then G.releaseMoveKeys(); return end
@@ -2314,6 +2544,8 @@ do
 
     function G.DIS.restore()
         if G.DIS.conn then G.DIS.conn:Disconnect(); G.DIS.conn = nil end
+        for _, part in ipairs(G.DIS.originals or {}) do pcall(function() part.LocalTransparencyModifier = 0 end) end
+        G.DIS.originals = nil
         for _, o in ipairs(G.DIS.added) do pcall(function() o:Destroy() end) end
         for _, h in ipairs(G.DIS.hidden) do pcall(function() if h.parent and h.parent.Parent then h.o.Parent = h.parent end end) end
         if G.DIS.mesh then
@@ -2334,98 +2566,139 @@ do
         return G.DIS.ids[key]
     end
 
-    local function buildModel(char, id)
-        local hum = char:FindFirstChildOfClass("Humanoid")
-        local ok, model = pcall(function()
-            return Players:CreateHumanoidModelFromDescription(Players:GetHumanoidDescriptionFromUserId(id), hum.RigType)
-        end)
-        if ok and model then return model end
-        ok, model = pcall(function() return Players:CreateHumanoidModelFromUserId(id) end)
-        if ok then return model end
-        return nil, model
+    local function buildModel(id)
+        local errors = {}
+        local ways = {
+            function() return Players:CreateHumanoidModelFromDescription(Players:GetHumanoidDescriptionFromUserId(id), Enum.HumanoidRigType.R6) end,
+            function() return Players:CreateHumanoidModelFromUserId(id) end,
+        }
+        for _, way in ipairs(ways) do
+            local ok, model = pcall(way)
+            if ok and model then return model end
+            errors[#errors + 1] = tostring(model)
+        end
+        return nil, table.concat(errors, " | ")
     end
 
-    -- weld an accessory to our own body part by matching attachment names
-    local function weld(char, acc)
-        local handle = acc:FindFirstChild("Handle")
-        if not handle then return end
-        for _, o in ipairs(handle:GetChildren()) do
-            if o:IsA("Weld") or o:IsA("Motor6D") or o:IsA("RigidConstraint") then o:Destroy() end
-        end
-        -- never let the hats block bullets, traces or movement
-        handle.Anchored, handle.CanCollide, handle.CanQuery, handle.CanTouch, handle.Massless = false, false, false, false, true
-        local att = handle:FindFirstChildWhichIsA("Attachment")
-        local part, target
-        if att then
-            for _, p in ipairs(char:GetChildren()) do
-                if p:IsA("BasePart") then
-                    local found = p:FindFirstChild(att.Name)
-                    if found then part, target = p, found; break end
-                end
+    -- our body part for each avatar limb; names are compared without case, "_" and spaces
+    local LIMBS = {
+        Head = { "head" },
+        Torso = { "torso", "uppertorso", "chest", "body" },
+        ["Left Arm"] = { "leftarm", "leftupperarm", "larm" },
+        ["Right Arm"] = { "rightarm", "rightupperarm", "rarm" },
+        ["Left Leg"] = { "leftleg", "leftupperleg", "lleg" },
+        ["Right Leg"] = { "rightleg", "rightupperleg", "rleg" },
+    }
+    local function clean(n) return (string.gsub(string.lower(n), "[%s_]", "")) end
+    local function findParts(char)
+        local byName, names = {}, {}
+        for _, d in ipairs(char:GetDescendants()) do
+            if d:IsA("BasePart") then
+                local k = clean(d.Name)
+                if not byName[k] then byName[k] = d; names[#names + 1] = d.Name end
             end
         end
-        part = part or char:FindFirstChild("Head")
-        if not part then return end
-        local w = Instance.new("Weld")
-        w.Part0, w.Part1 = handle, part
-        if att and target then w.C0, w.C1 = att.CFrame, target.CFrame end
-        w.Parent = handle
+        local map, n = {}, 0
+        for limb, aliases in pairs(LIMBS) do
+            for _, a in ipairs(aliases) do
+                if byName[a] then map[limb] = byName[a]; n = n + 1; break end
+            end
+        end
+        return map, n, names, byName
     end
 
     local function apply(char, id, sig)
-        local model, err = buildModel(char, id)
-        -- the player may have respawned or changed the name while we were loading
+        local model, err = buildModel(id)
         if G.DIS.sig ~= sig or G.DIS.char ~= char or not char.Parent then if model then model:Destroy() end return end
         if not model then
-            status("Failed to load avatar")
+            status("Failed: " .. string.sub(tostring(err), 1, 90))
             G.fault("disguise", err)
             return
         end
-        for _, o in ipairs(char:GetChildren()) do if isLook(o) then hide(o) end end
-        for _, o in ipairs(model:GetChildren()) do
-            if isLook(o) then
-                G.DIS.added[#G.DIS.added + 1] = o
-                o.Parent = char
-                if o:IsA("Accessory") then pcall(weld, char, o) end
+        local map, count, names, byName = findParts(char)
+        if count < 2 then
+            model:Destroy()
+            local list = table.concat(names, ", ")
+            status("Unknown rig: " .. string.sub(list, 1, 90))
+            pcall(client.log, "[gid] character parts: " .. list)
+            return
+        end
+
+        -- remember how hats sit on their limb before the joints are gone
+        local hats = {}
+        for _, acc in ipairs(model:GetChildren()) do
+            local h = acc:IsA("Accessory") and acc:FindFirstChild("Handle")
+            local w = h and h:FindFirstChildWhichIsA("JointInstance")
+            if w and w.Part0 and w.Part1 then
+                local limb = (w.Part0 == h) and w.Part1 or w.Part0
+                local offset = (w.Part0 == h) and (w.C1 * w.C0:Inverse()) or (w.C0 * w.C1:Inverse())
+                hats[#hats + 1] = { part = h, limb = limb.Name, offset = offset }
             end
         end
-        local head, newHead = char:FindFirstChild("Head"), model:FindFirstChild("Head")
-        if head and newHead then
-            local oldFace, newFace = head:FindFirstChild("face"), newHead:FindFirstChild("face")
-            if newFace then
-                if oldFace then hide(oldFace) end
-                G.DIS.added[#G.DIS.added + 1] = newFace
-                newFace.Parent = head
-            end
-            pcall(function()
-                if head:IsA("MeshPart") and newHead:IsA("MeshPart") then
-                    G.DIS.mesh = { head = head, id = head.MeshId, tex = head.TextureID }
-                    head.MeshId, head.TextureID = newHead.MeshId, newHead.TextureID
-                end
-            end)
+        local follow = {}
+        for limb, mine in pairs(map) do
+            local theirs = model:FindFirstChild(limb)
+            if theirs then follow[#follow + 1] = { part = theirs, to = mine } end
         end
-        model:Destroy()
-        -- the game may put our own clothes on a moment after spawning
-        local ours = {}
-        for _, o in ipairs(G.DIS.added) do ours[o] = true end
-        G.DIS.conn = char.ChildAdded:Connect(function(o)
-            if not ours[o] and isLook(o) then task.defer(hide, o) end
+        for _, h in ipairs(hats) do
+            if map[h.limb] then follow[#follow + 1] = { part = h.part, to = map[h.limb], offset = h.offset } end
+        end
+        local used, shown = {}, {}
+        for _, f in ipairs(follow) do used[f.part] = true end
+        for _, d in ipairs(model:GetDescendants()) do
+            if d:IsA("JointInstance") then d:Destroy()
+            elseif d:IsA("BasePart") then
+                d.Anchored, d.CanCollide, d.CanQuery, d.CanTouch = true, false, false, false
+                if used[d] then shown[#shown + 1] = d else d.Transparency = 1 end
+            end
+        end
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        if hum then pcall(function() hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end) end
+        model.Name = "GIDSkin"
+        model.Parent = workspace.CurrentCamera
+        G.DIS.added[#G.DIS.added + 1] = model
+
+        local originals = {}
+        for _, d in ipairs(char:GetDescendants()) do
+            if d:IsA("BasePart") then originals[#originals + 1] = d end
+        end
+        local headPart = map.Head or byName.head
+        G.DIS.originals = originals
+        G.DIS.conn = game:GetService("RunService").RenderStepped:Connect(function()
+            local cam = workspace.CurrentCamera
+            local firstPerson = headPart and cam and (cam.CFrame.Position - headPart.Position).Magnitude < 1.5
+            for _, f in ipairs(follow) do
+                if f.to.Parent then f.part.CFrame = f.offset and (f.to.CFrame * f.offset) or f.to.CFrame end
+            end
+            for _, part in ipairs(shown) do part.LocalTransparencyModifier = firstPerson and 1 or 0 end
+            for _, part in ipairs(originals) do part.LocalTransparencyModifier = 1 end
         end)
-        status("Wearing " .. tostring(id))
+        status("Wearing " .. tostring(id) .. " (" .. count .. "/6 limbs)")
         G.toast("Disguise", "Skin applied", 1.6)
+    end
+
+    function G.disApply()
+        local text = string.gsub(tostring(G.U.dis_user.get()), "%s+", "")
+        if text == "" then status("Type a nick or UserId first"); return end
+        G.C.dis_user = text
+        G.U.dis_on:set(true)
+        G.C.dis_on = true
+        if G.DIS.busy then status("Still loading..."); return end
+        G.DIS.sig = "\0"
+        G.DIS.tick()
     end
 
     -- cheap check a few times a second: handles respawns, config loads and edits
     function G.DIS.tick()
         local lp = Players.LocalPlayer
-        local char = lp and lp.Character
+        local char = lp and (lp.Character or workspace:FindFirstChild(lp.Name))
         local text = string.gsub(tostring(G.C.dis_user or ""), "%s+", "")
         local sig = (G.C.dis_on and text ~= "") and string.lower(text) or ""
         if (char == G.DIS.char and sig == G.DIS.sig) or G.DIS.busy then return end
         G.DIS.restore()
         G.DIS.char, G.DIS.sig = char, sig
         if sig == "" then status("Off"); return end
-        if not char or not char:FindFirstChildOfClass("Humanoid") then G.DIS.char = nil; return end
+        if not char then G.DIS.char = nil; status("No character found (spawn first)"); return end
         G.DIS.busy = true
         status("Loading...")
         task.spawn(function()
@@ -2438,11 +2711,48 @@ do
                 end
                 apply(char, id, sig)
             end)
-            if not ok then status("Failed"); G.fault("disguise", err) end
+            if not ok then status("Failed: " .. string.sub(tostring(err), 1, 90)); G.fault("disguise", err) end
             G.DIS.busy = false
         end)
     end
 end
+
+
+-- ---------------- Disguise: W follows the camera heading ----------------
+-- Keep the real Humanoid as the mover; the disguised limbs already mirror it.
+-- This is intentionally skipped when CFrame Walk, Quick Stop or AI Peek owns movement.
+game:GetService("RunService").RenderStepped:Connect(function()
+    if G.C.dis_on ~= true or not G.DIS.conn then return end
+    if G.C.cf_walk_on == true or G.AS.want or G.PK.dir then return end
+    if G.typingNow() or not G.keyDown("W") then return end
+
+    local char = G.localCharacter()
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local cam = workspace.CurrentCamera
+    if not (hum and root and hum.Health > 0 and cam) then return end
+
+    local forward = flatUnit(cam.CFrame.LookVector)
+    if not forward then forward = flatUnit(root.CFrame.LookVector) end
+    if not forward then return end
+
+    -- Preserve W as camera-forward; include A/D for natural diagonal steering.
+    local direction = forward
+    local right = flatUnit(cam.CFrame.RightVector)
+    if right then
+        if G.keyDown("A") then direction = direction - right end
+        if G.keyDown("D") then direction = direction + right end
+    end
+    if direction.Magnitude < 0.05 then return end
+    direction = direction.Unit
+
+    pcall(function()
+        hum:Move(direction, false) -- false = direction is already in world space
+        -- Explicitly align the root with camera yaw, including games with AutoRotate off.
+        local position = root.Position
+        root.CFrame = CFrame.new(position, position + direction)
+    end)
+end)
 
 function G.miscTick()
     G.DIS.tick()
@@ -2474,24 +2784,446 @@ end
 G.HUD_STATE = { stand = "STAND", move = "MOVE", air = "AIR", crouch = "CROUCH" }
 G.hudOut = {}
 function G.hudTick(now)
-    if not G.C.hud_on and not G.GIDUI.editing() then G.GIDUI.hud(nil); return end
-    local col = G.GIDUI.hudColors
-    table.clear(G.hudOut)
-    G.hudOut.title = { "GID", math.sin(now * 3) > 0 and col.white or col.accent }
-    local charge
-    local okA, active = pcall(rage.is_double_tap_active)
-    if okA and active == true then
-        local okC, ticks = pcall(rage.get_double_tap_charge)
-        charge = okC and type(ticks) == "number" and clamp(ticks / 14, 0, 1) or 1
-        G.hudOut.dt = { "DT", charge >= 1 and col.green or col.orange }
+    local showCrosshair = G.C.hud_on == true or G.GIDUI.editing()
+    if not showCrosshair then
+        G.GIDUI.hud(nil)
+    else
+        local col = G.GIDUI.hudColors
+        table.clear(G.hudOut)
+        G.hudOut.title = { "GID", math.sin(now * 3) > 0 and col.white or col.accent }
+        local charge
+        local okA, active = pcall(rage.is_double_tap_active)
+        if okA and active == true then
+            local okC, ticks = pcall(rage.get_double_tap_charge)
+            charge = okC and type(ticks) == "number" and clamp(ticks / 14, 0, 1) or 1
+            G.hudOut.dt = { "DT", charge >= 1 and col.green or col.orange }
+        end
+        if G.C.res_on then G.hudOut.res = { string.upper(tostring(G.C.res_mode)) .. (G.LEAK.active and " + LEAK" or ""), col.accent } end
+        if G.C.aa_on then G.hudOut.state = { G.HUD_STATE[G.AA_DIAG.lastState] or "STAND", col.sub } end
+        if G.S.invActive and G.S.invYaw then G.hudOut.inv = { "INV " .. tostring(G.S.invYaw), col.accent } end
+        if G.K("k_mindmg") then G.hudOut.dmg = { "DMG " .. tostring(G.C.ov_dmg), col.white } end
+        if G.K("k_baim") then G.hudOut.baim = { "BAIM", col.red } end
+        if G.K("k_safe") then G.hudOut.safe = { "SAFE", col.green } end
+        G.GIDUI.hud(G.hudOut, charge)
     end
-    if G.C.res_on then G.hudOut.res = { string.upper(tostring(G.C.res_mode)) .. (G.LEAK.active and " + LEAK" or ""), col.accent } end
-    if G.C.aa_on then G.hudOut.state = { G.HUD_STATE[G.AA_DIAG.lastState] or "STAND", col.sub } end
-    if G.S.invActive and G.S.invYaw then G.hudOut.inv = { "INV " .. tostring(G.S.invYaw), col.accent } end
-    if G.K("k_mindmg") then G.hudOut.dmg = { "DMG " .. tostring(G.C.ov_dmg), col.white } end
-    if G.K("k_baim") then G.hudOut.baim = { "BAIM", col.red } end
-    if G.K("k_safe") then G.hudOut.safe = { "SAFE", col.green } end
-    G.GIDUI.hud(G.hudOut, charge)
+
+    local username = "player"
+    pcall(function()
+        local lp = game:GetService("Players").LocalPlayer
+        if lp and type(lp.Name) == "string" then username = lp.Name end
+    end)
+    local ping = 0
+    local pingOK, pingValue = pcall(G.getPingMs)
+    if pingOK then ping = tonumber(pingValue) or 0 end
+    G.GIDUI.watermark(G.C.wm_on ~= false, username, ping, G.VERSION)
+
+    local activeBinds = {}
+    local bindNames = {
+        k_mindmg = "Min Damage", k_baim = "Force Baim", k_safe = "Safe Point",
+        k_peek = "AI Peek", k_invert = "Inverter",
+    }
+    for _, key in ipairs({ "k_peek", "k_mindmg", "k_baim", "k_safe", "k_invert" }) do
+        if G.K(key) then
+            local handle = G.KBH[key]
+            local keyName = "ON"
+            if handle then
+                local ok, bindName = pcall(handle.state)
+                if ok and type(bindName) == "string" and bindName ~= "" then keyName = bindName end
+            end
+            activeBinds[#activeBinds + 1] = { name = bindNames[key] or key, key = keyName }
+        end
+    end
+    G.GIDUI.hotkeys(G.C.hk_on == true, activeBinds)
+end
+
+-- ==========================================
+-- AI PEEK: hold the key. Samples points to both sides, picks the one that can
+-- damage an enemy (weighted by which side worked before), walks out, returns.
+-- ==========================================
+G.PK = { phase = "idle", driving = false, home = nil, goal = nil, side = 0, t = 0, shot = false, score = { [1] = 0, [-1] = 0 } }
+
+G.PK.order, G.PK.auto = { "Humanoid", "Keys", "Velocity" }, 1
+
+function G.peekMethod()
+    local m = G.C.pk_move
+    if m and m ~= "Auto" then return m end
+    return G.PK.order[G.PK.auto]
+end
+
+-- ---------------- CFrame Walk (manual, camera-relative keyboard input) ----------------
+-- Read keys through the Lua API instead of Humanoid.MoveDirection: setting
+-- WalkSpeed to zero can make MoveDirection unusable in some controllers.
+G.CFM = { hum = nil, walkSpeed = nil }
+
+local function flatUnit(v)
+    if typeof(v) ~= "Vector3" then return nil end
+    local flat = Vector3.new(v.X, 0, v.Z)
+    local mag = flat.Magnitude
+    if mag < 0.001 then return nil end
+    return flat / mag
+end
+
+function G.cameraInputDirection()
+    local cam = workspace.CurrentCamera
+    if not cam then return nil end
+
+    local forward = flatUnit(cam.CFrame.LookVector)
+    local right = flatUnit(cam.CFrame.RightVector)
+    if not forward then
+        local char = G.localCharacter()
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        forward = root and flatUnit(root.CFrame.LookVector)
+    end
+    if not forward or not right then return nil end
+
+    local direction = Vector3.new(0, 0, 0)
+    if G.keyDown("W") then direction = direction + forward end
+    if G.keyDown("S") then direction = direction - forward end
+    if G.keyDown("D") then direction = direction + right end
+    if G.keyDown("A") then direction = direction - right end
+
+    local magnitude = direction.Magnitude
+    if magnitude < 0.05 then return nil end
+    return direction / magnitude
+end
+
+function G.cframeWalkRestore()
+    local hum, walkSpeed = G.CFM.hum, G.CFM.walkSpeed
+    G.CFM.hum, G.CFM.walkSpeed = nil, nil
+    if not (hum and type(walkSpeed) == "number") then return end
+    pcall(function()
+        if hum.Parent and hum.WalkSpeed == 0 then
+            -- Hand the saved speed back to Quick Stop if it is currently holding Hard stop.
+            if G.AS.want and G.C.stop_mode == "Hard" then
+                G.AS.hum, G.AS.walk = hum, walkSpeed
+            else
+                hum.WalkSpeed = walkSpeed
+            end
+        end
+    end)
+end
+
+function G.cframeWalkTick(dt)
+    if G.C.cf_walk_on ~= true or G.typingNow() then
+        G.cframeWalkRestore()
+        return
+    end
+
+    local char = G.localCharacter()
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not (hum and root and hum.Health > 0) then
+        G.cframeWalkRestore()
+        return
+    end
+
+    if G.CFM.hum ~= hum then
+        G.cframeWalkRestore()
+        G.CFM.hum = hum
+        -- Auto Stop may already have saved the pre-stop speed for this Humanoid.
+        G.CFM.walkSpeed = (G.AS.hum == hum and G.AS.walk) or hum.WalkSpeed
+    end
+
+    -- Keep native translation off; the CFrame step below is the only horizontal mover.
+    local speedOk = pcall(function()
+        if hum.WalkSpeed ~= 0 then
+            if not G.AS.want then G.CFM.walkSpeed = hum.WalkSpeed end
+            hum.WalkSpeed = 0
+        end
+    end)
+    if not speedOk then return end
+
+    -- Quick Stop and AI Peek retain ownership while active.
+    if G.AS.want or G.PK.dir then return end
+
+    local velocity = root.AssemblyLinearVelocity
+    pcall(function()
+        if math.abs(velocity.X) > 0.01 or math.abs(velocity.Z) > 0.01 then
+            root.AssemblyLinearVelocity = Vector3.new(0, velocity.Y, 0)
+        end
+    end)
+
+    local direction = G.cameraInputDirection()
+    if not direction then return end
+
+    local speed = clamp(tonumber(G.C.cf_walk_speed) or 32, 8, 120)
+    local step = clamp(tonumber(dt) or (1 / 60), 0, 0.05)
+    if step <= 0 then return end
+
+    pcall(function()
+        local nextPosition = root.Position + direction * speed * step
+        -- Face the actual travel direction as well as translating the root.
+        root.CFrame = CFrame.new(nextPosition, nextPosition + direction)
+    end)
+end
+
+-- Heartbeat runs after the physics step, so physics is less likely to overwrite
+-- the CFrame displacement in the same frame.
+game:GetService("RunService").Heartbeat:Connect(function(dt)
+    G.cframeWalkTick(dt)
+end)
+
+client.set_event_callback("shutdown", function()
+    G.cframeWalkRestore()
+    G.autoStopRelease()
+end)
+
+-- ---------------- AI Peek ----------------
+game:GetService("RunService").Stepped:Connect(function(_, dt)
+    local dir = G.PK.dir
+    if not dir then return end
+    local char = G.localCharacter()
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not (hum and root) then return end
+    local now, method = os.clock(), G.peekMethod()
+    -- Auto: no progress in 0.25 s means the game ignores this method, try the next
+    if not G.PK.checkPos then
+        G.PK.checkPos, G.PK.checkT = root.Position, now
+    elseif now - G.PK.checkT > 0.25 then
+        local m = root.Position - G.PK.checkPos
+        if m.X * m.X + m.Z * m.Z < 0.16 and (G.C.pk_move or "Auto") == "Auto" then
+            G.releaseMoveKeys()
+            G.PK.auto = G.PK.auto % #G.PK.order + 1
+            method = G.peekMethod()
+        end
+        G.PK.checkPos, G.PK.checkT = root.Position, now
+    end
+    local speed = G.AS.walk or hum.WalkSpeed
+    if speed <= 0 then speed = 16 end
+    if method == "Humanoid" then
+        pcall(function() hum:Move(dir, false) end)
+    elseif method == "Keys" then
+        local cam = workspace.CurrentCamera
+        local look, right = cam.CFrame.LookVector, cam.CFrame.RightVector
+        local f = dir:Dot(Vector3.new(look.X, 0, look.Z).Unit)
+        local r = dir:Dot(Vector3.new(right.X, 0, right.Z).Unit)
+        G.setMoveKey("W", f > 0.38); G.setMoveKey("S", f < -0.38)
+        G.setMoveKey("D", r > 0.38); G.setMoveKey("A", r < -0.38)
+    elseif method == "Velocity" then
+        pcall(function()
+            local v = root.AssemblyLinearVelocity
+            root.AssemblyLinearVelocity = Vector3.new(dir.X * speed, v.Y, dir.Z * speed)
+        end)
+    else
+        pcall(function()
+            local v = root.AssemblyLinearVelocity
+            root.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
+            root.CFrame = root.CFrame + dir * speed * math.min(dt or 0.016, 0.05)
+        end)
+    end
+end)
+
+function G.peekHalt()
+    if not G.PK.dir then return end
+    G.PK.dir, G.PK.checkPos = nil, nil
+    G.releaseMoveKeys()
+    local char = G.localCharacter()
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum then pcall(function() hum:Move(Vector3.new(0, 0, 0), false) end) end
+end
+
+function G.peekStop()
+    G.peekHalt()
+    G.PK.phase, G.PK.driving, G.PK.home, G.PK.goal, G.PK.scan, G.PK.info = "idle", false, nil, nil, nil, nil
+end
+
+-- true when arrived
+function G.peekSteer(pos, goal)
+    local d = Vector3.new(goal.X - pos.X, 0, goal.Z - pos.Z)
+    if d.Magnitude < 0.9 then G.peekHalt(); return true end
+    G.PK.dir, G.PK.driving = d.Unit, true
+    return false
+end
+
+-- our own lines: fixed count, hidden when not needed, so nothing piles up
+do
+    local N, lines = 40, {}
+    for i = 1, N do
+        local l = Drawing.new("Line")
+        l.Thickness, l.Color, l.Visible = 2, Color3.fromRGB(84, 101, 245), false
+        lines[i] = l
+    end
+    local dot = Drawing.new("Circle")
+    dot.Radius, dot.Color, dot.Filled, dot.Visible = 6, Color3.fromRGB(120, 225, 140), true, false
+    local text = Drawing.new("Text")
+    text.Size, text.Center, text.Outline, text.Color, text.Visible = 14, true, true, Color3.fromRGB(235, 235, 240), false
+
+    local function project(p)
+        local x, y, on = render.world_to_screen(p)
+        return Vector2.new(x, y), on
+    end
+
+    game:GetService("RunService").RenderStepped:Connect(function()
+        local center = G.PK.home
+        -- preview around yourself while the menu is open, to tune the radius
+        if not center and G.GIDUI.isOpen() then
+            local char = G.localCharacter()
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            center = root and root.Position
+        end
+        local show = G.C.pk_draw and center ~= nil
+        local radius = G.C.pk_dist or 8
+        for i = 1, N do
+            local l = lines[i]
+            if show then
+                local a1, a2 = (i - 1) / N * math.pi * 2, i / N * math.pi * 2
+                local p1, on1 = project(center + Vector3.new(math.cos(a1) * radius, -2.8, math.sin(a1) * radius))
+                local p2, on2 = project(center + Vector3.new(math.cos(a2) * radius, -2.8, math.sin(a2) * radius))
+                l.From, l.To, l.Visible = p1, p2, on1 and on2
+            else
+                l.Visible = false
+            end
+        end
+        local goal = G.C.pk_draw and G.PK.phase == "out" and G.PK.goal
+        if goal then
+            local p, on = project(goal)
+            dot.Position, dot.Visible = p, on
+        else
+            dot.Visible = false
+        end
+        local cam = workspace.CurrentCamera
+        if G.PK.home and cam then
+            text.Text = "PEEK: " .. tostring(G.PK.info or G.PK.phase)
+            text.Position = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2 + 90)
+            text.Visible = true
+        else
+            text.Visible = false
+        end
+    end)
+
+    client.set_event_callback("shutdown", function()
+        for i = 1, N do pcall(function() lines[i]:Remove() end) end
+        pcall(function() dot:Remove() end)
+        pcall(function() text:Remove() end)
+    end)
+end
+pcall(render3d.clear)
+
+function G.peekSay(text)
+    G.PK.info = text
+    local now = os.clock()
+    if now - (G.PK.saidAt or 0) < 1.5 then return end
+    G.PK.saidAt = now
+    G.toast("AI PEEK", text, 1.5)
+end
+
+-- the list of points is built once, then tested two per tick (no lag spikes)
+function G.peekScan(home)
+    local list = {}
+    for i = 1, G.S.enemN do
+        local plr = G.ENEM[i]
+        local ok, ep = pcall(entity.get_player_position, plr)
+        if ok and typeof(ep) == "Vector3" then
+            local flat = Vector3.new(ep.X - home.X, 0, ep.Z - home.Z)
+            if flat.Magnitude > 1 then
+                local fwd = flat.Unit
+                local right = Vector3.new(-fwd.Z, 0, fwd.X)
+                for k = 1, 3 do
+                    local dist = (G.C.pk_dist or 8) * k / 3
+                    for _, side in ipairs({ 1, -1 }) do
+                        list[#list + 1] = { plr = plr, side = side, dist = dist, p = home + right * (side * dist) }
+                        list[#list + 1] = { plr = plr, side = side, dist = dist, p = home + (right * side + fwd).Unit * dist }
+                    end
+                end
+            end
+        end
+    end
+    return { list = list, i = 1, best = nil, bestSc = -math.huge, top = 0 }
+end
+
+function G.peekStep(scan, home)
+    local eye = G.D.eye
+    if not eye then return end
+    for _ = 1, 2 do
+        local c = scan.list[scan.i]
+        if not c then return end
+        scan.i = scan.i + 1
+        if G.traceFrac(home, c.p) >= 0.95 and G.traceFrac(c.p, c.p - Vector3.new(0, 8, 0)) < 1 then
+            local from = c.p + (eye - home)
+            local hp = tonumber(G.try("hp", entity.get_player_health, c.plr)) or 100
+            local okH, head = pcall(rage.get_damage, from, c.plr, "head")
+            head = okH and tonumber(head) or 0
+            local okB, body = pcall(rage.get_damage, from, c.plr, "chest")
+            local dmg = math.max(head, okB and tonumber(body) or 0)
+            scan.top = math.max(scan.top, dmg)
+            if dmg >= math.min(G.S.minDmg or 1, hp) then
+                local sc = math.min(dmg, hp) - c.dist * 2 + (dmg >= hp and 50 or 0) + G.PK.score[c.side] * 8
+                if sc > scan.bestSc then scan.best, scan.bestSc = c, sc end
+            end
+        end
+    end
+end
+
+function G.peekHurt()
+    if G.PK.phase ~= "out" and G.PK.phase ~= "back" then return end
+    G.PK.score[G.PK.side] = clamp((G.PK.score[G.PK.side] or 0) - 1, -3, 3)
+    if G.PK.phase == "out" then G.PK.phase = "back" end
+end
+
+function G.peekShot()
+    if G.PK.phase ~= "out" then return end
+    G.PK.shot = true
+    G.PK.score[G.PK.side] = clamp((G.PK.score[G.PK.side] or 0) + 0.5, -3, 3)
+    G.PK.phase, G.PK.t = "back", os.clock()
+end
+
+function G.peekTick(lpl, tickN, now)
+    if not (G.K("k_peek") and G.C.rage_on) or G.typingNow() then
+        if G.PK.phase ~= "idle" then G.peekStop() end
+        return
+    end
+    local ok, pos = pcall(entity.get_player_position, lpl)
+    if not (ok and typeof(pos) == "Vector3") then return end
+    local pk = G.PK
+    if pk.phase == "idle" then pk.phase, pk.home, pk.t = "wait", pos, 0 end
+
+    if pk.phase == "wait" then
+        if now >= pk.t then
+            if not G.weaponReady() then
+                G.peekSay("weapon not ready")
+            elseif G.S.enemN == 0 then
+                G.peekSay("no enemies")
+            else
+                if not pk.scan then pk.scan = G.peekScan(pk.home) end
+                pk.info = pk.info or "searching"
+                G.peekStep(pk.scan, pk.home)
+                if pk.scan.i > #pk.scan.list then
+                    local c = pk.scan.best
+                    if c then
+                        pk.goal, pk.side, pk.phase, pk.t = c.p, c.side, "out", now
+                    else
+                        pk.t = now + 0.15
+                        G.peekSay(string.format("no point: best %d dmg, need %d", math.floor(pk.scan.top), G.S.minDmg or 1))
+                    end
+                    pk.scan = nil
+                end
+            end
+        end
+    elseif pk.phase == "out" then
+        if now - pk.t > 1.2 then pk.phase = "back"
+        else
+            local left = Vector3.new(pk.goal.X - pos.X, 0, pk.goal.Z - pos.Z).Magnitude
+            if left > 1.5 then
+                -- still on the way: auto stop stays off
+                G.AS.coolUntil = now + 0.1
+                if G.AS.want or G.AS.walk then G.autoStopRelease() end
+                G.peekSteer(pos, pk.goal)
+            else
+                G.peekHalt()
+            end
+            pk.info = string.format("out (%s) %.1f left", G.peekMethod(), left)
+        end
+    end
+    if pk.phase == "back" then
+        pk.info = "back (" .. G.peekMethod() .. ")"
+        -- auto stop must not freeze the way home
+        G.AS.coolUntil = now + 0.15
+        if G.AS.want or G.AS.walk then G.autoStopRelease() end
+        if G.peekSteer(pos, pk.home) or now - pk.t > 2.5 then
+            G.peekHalt() pk.phase, pk.driving, pk.t = "wait", false, now + 0.35 end
+    end
+
 end
 
 function G.onTick()
@@ -2500,7 +3232,7 @@ function G.onTick()
 
     local lpl = entity.get_local_player()
     local okA, alive = pcall(entity.is_alive, lpl)
-    if not (okA and alive) then G.autoStopRelease(); G.releaseMoveKeys(); G.D.lastHp = nil; if G.GIDUI.editing() then G.hudTick(now) else G.GIDUI.hud(nil) end; return end
+    if not (okA and alive) then G.autoStopRelease(); G.peekStop(); G.releaseMoveKeys(); G.D.lastHp = nil; if G.GIDUI.editing() then G.hudTick(now) else G.GIDUI.hud(nil) end; return end
 
     local okT, tgt = pcall(rage.get_target); G.D.target = okT and tgt or nil
     local okE, eye = pcall(client.eye_position); G.D.eye = (okE and typeof(eye) == "Vector3") and eye or nil
@@ -2538,11 +3270,12 @@ function G.onTick()
             G.R("set_resolver_baim_after_misses", mode == "Smart" and 0 or (G.C.res_baim or 2))
         end
         G.S.customRes = (G.C.res_on == true)
-        G.S.dmgSlot = G.S.enemN > 0 and G.slotKey(G.ENEM[tickN % G.S.enemN + 1]) or nil
+        G.S.dmgSlot = (tickN % 4 == 0 and G.S.enemN > 0) and G.slotKey(G.ENEM[math.floor(tickN / 4) % G.S.enemN + 1]) or nil
         for i = 1, G.S.enemN do
             local plr = G.ENEM[i]; local slot = G.slotKey(plr); local st = G.getST(slot)
-            if G.S.customRes and (G.S.enemN <= 6 or (tickN + i) % 2 == 0 or (G.D.target and G.D.target.slot == slot)) then G.resolveEnemy(plr, st, tickN, now) end
-            G.perPlayerRage(plr, slot, st, dmg, tickN, now, gmask)
+            if G.S.customRes then G.phaseGate(plr, st, tickN) end
+            if G.S.customRes then G.resolveEnemy(plr, st, tickN, now) end
+            if slot == G.S.dmgSlot or (tickN + i) % 4 == 0 then G.perPlayerRage(plr, slot, st, dmg, tickN, now, gmask) end
         end
     elseif G.S.rageState ~= false then
         local disabled = G.R("override_enabled", false)
@@ -2553,8 +3286,8 @@ function G.onTick()
         G.S.resSig = nil
     end
 
-    G.aaTick(lpl, tickN, now); G.exploitTick(tickN, now); G.autoStopTick(tickN, now); G.movementTick()
-    if G.C.re_leak and G.C.aa_on and G.C.ds_on and (not G.LEAK.active or tickN % 8 < 2) then G.leakSample(lpl, tickN) end
+    G.aaTick(lpl, tickN, now); G.exploitTick(tickN, now); G.autoStopTick(tickN, now); G.peekTick(lpl, tickN, now); G.movementTick()
+    if G.C.re_leak and G.C.aa_on and G.C.ds_on and (tickN % (G.LEAK.active and 16 or 4) == 0) then G.leakSample(lpl, tickN) end
     if tickN % 8 == 0 then G.miscTick() end
     if tickN % 4 == 0 then G.hudTick(now) end
     if tickN % 16 == 0 and G.syncScope then G.syncScope() end
@@ -2562,7 +3295,6 @@ function G.onTick()
     G.trackBind("mindmg", G.K("k_mindmg"), "Min damage override")
     G.trackBind("baim", G.K("k_baim"), "Force baim")
     G.trackBind("safe", G.K("k_safe"), "Force safe point")
-    G.trackBind("tp", G.K("k_tp"), "Flush / teleport")
 end
 
 events.on_tick(function()
@@ -2625,23 +3357,29 @@ function G.dtBracket(slot, st, shot, e)
     if plr == nil then return false end
     local okC, charged = pcall(rage.is_double_tap_charged)
     if not (okC and charged == true) then return false end
-    st.bracketA, st.bracketUntil, st.bracketCd = -a, G.S.tc + 6, G.S.tc + 40
+    local b = (G.C.res_mode == "AI" and st.aiSecond) or -a
+    st.bracketA, st.bracketUntil, st.bracketCd = b, G.S.tc + 6, G.S.tc + 40
     shot.bracket = true
-    if G.P("set", plr, "Override yaw offset", -a) then st.applied, st.leakUsed = -a, nil end
+    if G.P("set", plr, "Override yaw offset", b) then st.applied, st.leakUsed = b, nil end
     local okA, active = pcall(rage.is_double_tap_active)
     if not (okA and active == true) then G.R("shift_ticks", nil, true) end
     return true
 end
 
-function G.applyConfirmedHit(slot, shot)
-    G.leakResult(shot, true)
+function G.applyConfirmedHit(slot, shot, where)
+    local head = string.find(tostring(where or ""), "HEAD", 1, true) ~= nil
+    if head then G.leakResult(shot, true) end
     G.stats.hits = G.stats.hits + 1; G.AIM_DIAG.hits = G.AIM_DIAG.hits + 1; G.AIM_DIAG.last = "hit"; G.hcRecord("hit")
     if slot ~= nil then
         G.HURT_ACK[slot] = os.clock(); local st = G.getST(slot)
-        st.misses, st.baimMiss, st.lcBoostUntil = 0, false, 0; st.hitStreak = (st.hitStreak or 0) + 1
+        st.misses, st.baimMiss = 0, false; st.hitStreak = (st.hitStreak or 0) + 1
         if shot and shot.custom and shot.off ~= nil then
-            if G.C.res_learn then G.learn(st, shot.off, 2.0); G.recordSide(st, shot.off, true) end
-            if G.C.res_lock then st.locks[shot.cls or st.cls] = { a = shot.off, t = os.clock() } end
+            if G.C.res_learn then
+                G.learn(st, shot.off, head and 2.0 or 0.4)
+                if head then G.recordSide(st, shot.off, true); st.lastHitA, st.lastMissA = shot.off, nil end
+                G.aiLearn(st, shot.x, 1, head and 1 or 0.25)
+            end
+            if head and G.C.res_lock then st.locks[shot.cls or st.cls] = { a = shot.off, t = os.clock() } end
             st.preferCustom = os.clock() + 25
         end
     end
@@ -2651,9 +3389,9 @@ client.set_event_callback("aim_fire", function(e)
     G.AIM_DIAG.shots = G.AIM_DIAG.shots + 1; G.AIM_DIAG.last = "shot"
     if type(e) ~= "table" then return end
     local slot = G.targetSlot(e); local st = slot ~= nil and G.ST[slot] or nil; local forced = st ~= nil and st.forced == true
-    local shot = { t = os.clock(), hc = tonumber(e.hitchance), custom = forced, off = forced and st.applied or nil, cls = st and st.cls or 1, leak = forced and st.leakUsed or nil }
+    local shot = { t = os.clock(), hc = tonumber(e.hitchance), custom = forced, off = forced and st.applied or nil, cls = st and st.cls or 1, leak = forced and st.leakUsed or nil, x = forced and G.C.res_mode == "AI" and st.aiX or nil }
     if e.id ~= nil then G.SHOTS[e.id] = shot end; if slot ~= nil then G.LASTSHOT[slot] = shot end
-    G.S.shotN = G.S.shotN + 1; if G.S.shotN % 24 == 0 then G.purgeShots() end; if not G.dtBracket(slot, st, shot, e) then G.dtAssist(shot) end; G.autoStopShot()
+    G.S.shotN = G.S.shotN + 1; if G.S.shotN % 24 == 0 then G.purgeShots() end; if not G.dtBracket(slot, st, shot, e) then G.dtAssist(shot) end; G.autoStopShot(); G.peekShot()
 end)
 
 G.HITGROUP_NAMES = {
@@ -2703,6 +3441,8 @@ client.set_event_callback("player_hurt", function(e)
     if type(e) ~= "table" then G.dumpEvent("player_hurt", e); return end
     local lpl = entity.get_local_player()
     local mySlot = lpl and G.slotKey(lpl) or nil
+    local hurt = e.slot or e.victim or e.player
+    if hurt ~= nil and (hurt == lpl or hurt == mySlot) then G.peekHurt() end
     local attacker = e.attacker
     if attacker ~= nil then
         local attackerSlot = (type(attacker) == "number" or type(attacker) == "string") and attacker or G.slotKey(attacker)
@@ -2720,7 +3460,7 @@ client.set_event_callback("player_hurt", function(e)
     local shot = slot ~= nil and G.LASTSHOT[slot] or nil
     if shot then G.LASTSHOT[slot] = nil end
     if shot and (shot.bracket or (slot ~= nil and G.ST[slot] and G.S.tc < (G.ST[slot].bracketUntil or 0))) then shot = nil end
-    G.applyConfirmedHit(slot, shot)
+    G.applyConfirmedHit(slot, shot, G.hitlogWhere(e))
     G.showHitlog(e, slot, damage)
 end)
 
@@ -2740,7 +3480,7 @@ client.set_event_callback("aim_hit", function(e)
         return
     end
     G.showHitlog(e, slot, damage)
-    G.applyConfirmedHit(slot, shot)
+    G.applyConfirmedHit(slot, shot, G.hitlogWhere(e))
 end)
 
 client.set_event_callback("aim_miss", function(e)
@@ -2757,13 +3497,15 @@ client.set_event_callback("aim_miss", function(e)
     elseif kind == "occlusion" then return
     elseif kind == "lagcomp" then
         G.stats.lcBiasTicks = clamp(tonumber(e.rewind or e.delta) or 2, -8, 12)
-        if slot ~= nil then local st = G.getST(slot); st.lcBoostUntil = now + 1.5; st.locks[st.cls] = nil end; return
+        if slot ~= nil then local st = G.getST(slot); st.locks[st.cls] = nil end; return
     elseif kind == "unknown" then
         G.dumpEvent("aim_miss_unknown", e)
         return
     end
     G.hcRecord("resolver")
     G.leakResult(shot, false)
+    G.toast("MISS", G.hitlogName(e, slot) .. " - resolver", 2)
+    if slot ~= nil and G.C.res_learn and shot and shot.custom then G.aiLearn(G.getST(slot), shot.x, 0, 1) end
     if slot ~= nil then
         local st = G.getST(slot); st.misses = st.misses + 1; st.hitStreak = 0; st.bruteIdx = (st.bruteIdx % #G.BRUTE_SET) + 1
         if shot and shot.custom and shot.off ~= nil then G.banAngle(st, shot.off); st.lastMissA = shot.off; if G.C.res_learn then G.learn(st, shot.off, -1.3); G.recordSide(st, shot.off, false) end; st.locks[shot.cls or st.cls] = nil end
@@ -2771,15 +3513,13 @@ client.set_event_callback("aim_miss", function(e)
     end
 end)
 
-client.set_event_callback("round_start", function() G.resetTrackers(); G.D.bias, G.D.bad, G.D.lastHp, G.D.nextFlip = false, {}, nil, 0 end)
+client.set_event_callback("round_start", function() G.aiSave(); G.resetTrackers(); G.D.bias, G.D.bad, G.D.lastHp, G.D.nextFlip = false, {}, nil, 0 end)
 
-G.KS = { "1", "sit down", "nice try", "gid.lua on top", "cfg issue" }; G.lastKs = 0
 client.set_event_callback("player_death", function(e)
     if type(e) ~= "table" then return end
     local lpl = entity.get_local_player(); local mySlot = G.slotKey(lpl)
     local function isMe(x) return x ~= nil and (x == lpl or x == mySlot) end
-    if isMe(e.victim) then G.onHurt(os.clock())
-    elseif isMe(e.attacker) and G.C.ks_on and os.clock() - G.lastKs > 1 then G.lastKs = os.clock(); pcall(chat.say, G.KS[math.random(1, #G.KS)]) end
+    if isMe(e.victim) then G.onHurt(os.clock()); G.peekStop() end
     local vs = e.victim
     if vs ~= nil then
         local key = (type(vs) == "number" or type(vs) == "string") and vs or G.slotKey(vs)
@@ -2886,6 +3626,14 @@ G.CFG_KEYS, G.CFG_INDEX = {}, {}
 for key in pairs(G.U) do G.CFG_KEYS[#G.CFG_KEYS + 1] = key end
 table.sort(G.CFG_KEYS)
 for i, key in ipairs(G.CFG_KEYS) do G.CFG_INDEX[key] = i end
+G.V113_KEYS = {}
+for key in string.gmatch("aa_amp aa_mod aa_on aa_pitch aa_speed aa_yaw antibrute ar_flick ar_on auto_baim autostop bad_time baim_air baim_hp ct_mode ct_on ct_speed ct_text dis_on dis_user dmg_Other dmg_Pistol dmg_Sniper ds_air ds_calm ds_crouch ds_min ds_move ds_on ds_stand dt_assist dt_hc dt_speed fl_air fl_crouch fl_limit fl_min fl_mode fl_move fl_on fl_stand fl_var flip_max flip_min fs_flip hb_arms hb_chest hb_head hb_legs hb_pelvis hc_Other hc_Pistol hc_Sniper hc_air hc_auto hc_lethal hc_max_bump hk_on hs_name hs_on hs_pitch hs_vol hud_on inv_mode inv_ticks k_baim k_mindmg k_peek k_safe kl_name kl_on lc_break lc_cd lc_speed lethal_baim lethal_dmg mp_on mp_scale nospread ov_dmg pk_dist pk_draw pk_move prio_lethal rage_on re_bracket re_desync_poke re_gate re_gate_margin re_lby_snap re_lead_trim re_leak re_on res_baim res_ban_t res_jit res_learn res_lock res_lock_t res_mode res_native_first res_on res_predict res_safe res_strict_hurt smart_hb stop_max stop_mode stop_release target wm_on", "%S+") do G.V113_KEYS[#G.V113_KEYS + 1] = key end
+G.V112_KEYS = {}
+for key in string.gmatch("aa_amp aa_mod aa_on aa_pitch aa_speed aa_yaw antibrute ar_flick ar_on auto_baim autostop bad_time baim_air baim_hp ct_mode ct_on ct_speed ct_text def_auto def_cd def_flick dis_on dis_user dmg_Other dmg_Pistol dmg_Sniper ds_air ds_calm ds_crouch ds_min ds_move ds_on ds_stand dt_assist dt_hc dt_speed ext_mode ext_on ext_pct fl_air fl_crouch fl_limit fl_min fl_mode fl_move fl_on fl_stand fl_var flip_max flip_min fs_flip hb_arms hb_chest hb_head hb_legs hb_pelvis hc_Other hc_Pistol hc_Sniper hc_air hc_auto hc_lethal hc_max_bump hk_on hs_name hs_on hs_pitch hs_vol hud_on inv_mode inv_ticks k_baim k_invert k_mindmg k_peek k_safe k_tp kl_name kl_on ks_on lc_break lc_cd lc_speed lethal_baim lethal_dmg mp_on mp_scale nospread ov_dmg pk_dist pk_draw pk_move prio_lethal rage_on re_bracket re_desync_poke re_gate re_gate_margin re_lby_snap re_lc_rewind re_lead_trim re_leak re_on res_baim res_ban_t res_jit res_learn res_lock res_lock_t res_mode res_native_first res_on res_predict res_safe res_strict_hurt smart_hb stop_crouch stop_max stop_mode stop_release target wb_dmg wb_on wm_on", "%S+") do G.V112_KEYS[#G.V112_KEYS + 1] = key end
+G.V111_KEYS = {}
+for key in string.gmatch("aa_amp aa_mod aa_on aa_pitch aa_speed aa_yaw antibrute ar_flick ar_on auto_baim autostop bad_time baim_air baim_hp ct_mode ct_on ct_speed ct_text def_auto def_cd def_flick dis_on dis_user dmg_Other dmg_Pistol dmg_Sniper ds_air ds_calm ds_crouch ds_min ds_move ds_on ds_stand dt_assist dt_hc dt_speed ext_mode ext_on ext_pct fl_air fl_crouch fl_limit fl_min fl_mode fl_move fl_on fl_stand fl_var flip_max flip_min fs_flip hb_arms hb_chest hb_head hb_legs hb_pelvis hc_Other hc_Pistol hc_Sniper hc_air hc_auto hc_lethal hc_max_bump hk_on hs_name hs_on hs_pitch hs_vol hud_on inv_mode inv_ticks k_baim k_invert k_mindmg k_peek k_safe k_tp kl_name kl_on ks_on lc_break lc_cd lc_speed lethal_baim lethal_dmg mp_on mp_scale nospread ov_dmg pk_dist pk_draw prio_lethal rage_on re_bracket re_desync_poke re_gate re_gate_margin re_lby_snap re_lc_rewind re_lead_trim re_leak re_on res_baim res_ban_t res_jit res_learn res_lock res_lock_t res_mode res_native_first res_on res_predict res_safe res_strict_hurt smart_hb stop_crouch stop_max stop_mode stop_release target wb_dmg wb_on wm_on", "%S+") do G.V111_KEYS[#G.V111_KEYS + 1] = key end
+G.V103_KEYS = {}
+for key in string.gmatch("aa_amp aa_mod aa_on aa_pitch aa_speed aa_yaw antibrute ar_flick ar_on auto_baim autostop bad_time baim_air baim_hp ct_mode ct_on ct_speed ct_text def_auto def_cd def_flick dis_on dis_user dmg_Other dmg_Pistol dmg_Sniper ds_air ds_calm ds_crouch ds_min ds_move ds_on ds_stand dt_assist dt_hc dt_speed ext_mode ext_on ext_pct fl_air fl_crouch fl_limit fl_min fl_mode fl_move fl_on fl_stand fl_var flip_max flip_min fs_flip hb_arms hb_chest hb_head hb_legs hb_pelvis hc_Other hc_Pistol hc_Sniper hc_auto hc_max_bump hk_on hs_name hs_on hs_pitch hs_vol hud_on inv_mode inv_ticks k_baim k_invert k_mindmg k_safe k_tp kl_name kl_on ks_on lc_break lc_cd lc_speed lethal_baim lethal_dmg mp_on mp_scale nospread ov_dmg prio_lethal rage_on re_bracket re_desync_poke re_gate re_gate_margin re_lby_snap re_lc_rewind re_lead_trim re_leak re_on res_baim res_ban_t res_jit res_learn res_lock res_lock_t res_mode res_native_first res_on res_predict res_safe res_strict_hurt smart_hb stop_crouch stop_max stop_mode stop_release target wb_dmg wb_on wm_on", "%S+") do G.V103_KEYS[#G.V103_KEYS + 1] = key end
 
 function G.cfgSchema(keys)
     keys = keys or G.CFG_KEYS
@@ -2965,7 +3713,7 @@ function G.parseCompactCfg(raw)
     local keys = G.CFG_KEYS
     if sig ~= expectedSig or count ~= expectedCount then
         keys = nil
-        for _, list in ipairs({ G.V101_KEYS, G.V100_KEYS, G.V80_KEYS, G.V70_KEYS, G.OLD_KEYS }) do
+        for _, list in ipairs({ G.V113_KEYS, G.V112_KEYS, G.V111_KEYS, G.V103_KEYS, G.V101_KEYS, G.V100_KEYS, G.V80_KEYS, G.V70_KEYS, G.OLD_KEYS }) do
             local oldSig, oldCount = G.cfgSchema(list)
             if sig == oldSig and count == oldCount then keys = list; break end
         end
@@ -3439,6 +4187,7 @@ end
 client.set_event_callback("shutdown", function()
     G.SettingsUI.persistenceRunning = false
     pcall(function() G.SettingsUI.saveCfg(true) end)
+    pcall(G.aiSave); pcall(G.peekStop)
     pcall(G.GIDUI.destroy)
     pcall(G.DIS.restore)
     pcall(G.autoStopRelease); pcall(G.releaseMoveKeys); pcall(plist.reset_all)
